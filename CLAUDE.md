@@ -30,11 +30,12 @@ img/                       fotos de demostración (Unsplash) y img/CREDITS.md co
 dist/                      versión de un solo archivo para el celular (generada)
 tools/build_single.py      genera dist/
 tools/gen_menu_seed.py     genera supabase/seed_menu.sql desde MENU de index.html
-tools/test_server.sh       prueba el esquema en un Postgres local (48 pruebas)
+tools/test_server.sh       prueba el esquema en un Postgres local (75 pruebas; LB_BASE=<commit> prueba las migraciones)
 tools/test_e2e.js          prueba de punta a punta contra Supabase (sucursal de pruebas)
 vendor/supabase.js         librería oficial supabase-js (MIT), incluida para no depender de otro sitio
 supabase/schema.sql        tablas, RLS, funciones del negocio y tiempo real
 supabase/seed_menu.sql     menú y precios para el servidor (generado)
+supabase/migrations/       cambios cortos para una base ya instalada (pegar en SQL Editor)
 supabase/README.md         instalación en Supabase y permisos por rol
 supabase/tests/            simulación mínima de Supabase y prueba del flujo
 CLAUDE.md                  este archivo
@@ -80,20 +81,21 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - Forma de pago: efectivo, tarjeta, mixto o dividir cuenta.
 - Panel del restaurante: pedidos en tres columnas (nuevos, en preparación, listos), alertas con sonido, mapa de mesas, cobro, agotados y resumen.
 - Cierre de mesa con código de 4 dígitos.
-- Modo kiosco: no se sale del menú sin PIN (mantener el logo 3 segundos).
+- Modo kiosco: la tablet no sale del menú. Menú secreto: mantener el logo 5 segundos + PIN del gerente (cambiar mesa o sucursal, recargar, desvincular).
 - Vista del dueño: recaudado del día por sucursal, mesas abiertas, propinas y ticket promedio (solo dentro del mismo dispositivo).
 - Diálogos propios (no los del navegador) y funcionamiento aunque el navegador bloquee el almacenamiento.
 - Servidor (integrado a `main`): Supabase instalado; cada dispositivo elige Demo o Restaurante (servidor); la app funciona en modo servidor con PIN por rol, vinculación de tablets y tiempo real entre dispositivos, probado con tres dispositivos simulados.
 
 ## Servidor: avances (rama `feature/servidor`)
-- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, 48 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
+- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, hoy 75 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
 - [x] **Avance 2:** modo por dispositivo en `index.html`: "Demo" (localStorage, igual que antes) o "Restaurante (servidor)". En modo servidor no se escribe `lb_demo_v1`.
 - [x] **Avance 3:** acceso con PIN verificado por el servidor (mesero, cajero, gerente por sucursal; dueño global) y vinculación de tablets con PIN de gerente. El rol lo dicta el servidor y sobrevive a recargas. Salir pide PIN.
 - [x] **Avance 4:** tiempo real por sucursal (Supabase Realtime, aviso en ~1 s) con lectura de respaldo cada 20 s; indicador "En línea / Sin conexión"; bandeja de pedidos por enviar que se reintenta sin duplicar.
 - [x] Integrado a `main` (publicado en GitHub Pages); la demo sigue siendo el modo por defecto.
+- [x] **Ajustes tras la prueba real:** estado del pedido en vivo en la cuenta y aviso "¡Tu pedido está listo!"; una sola tablet por mesa (avisa "Ya vinculada" y permite reemplazar con PIN); al cambiar de mesa la cuenta abierta se mueve con la tablet (otra sucursal pide PIN del dueño); botón ↔️ Mover mesa (cajero o más) y pestaña 🛠️ Correcciones (gerente o más) para corregir cuentas del día, todo en `audit_log`. Aplicado en Supabase con `supabase/migrations/002_menu_gerente.sql` y probado; integrado a `main`.
 - [ ] **Avance 5:** prueba en dispositivos reales (un iPhone y dos Android: tablet de mesa, panel y dueño).
 - Proyecto Supabase `La Barbacheria` (us-east-1): esquema, menú, PIN de las 3 sucursales y acceso anónimo listos. La URL y la clave *publishable* están en `index.html` (son públicas).
-- Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (22 verificaciones con tres dispositivos simulados: vinculación, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
+- Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (33 verificaciones con cuatro dispositivos simulados: vinculación, una tablet por mesa, menú secreto, cambio de mesa con su cuenta, mover mesa por cajero, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
 - Pendiente: probar la vista del dueño con su PIN real; revocar el token de la API de Supabase.
 
 ## Pendiente, en orden
@@ -120,5 +122,5 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 ## Reglas para cada chat
 - Al empezar: leer este archivo, revisar `git log` y crear o retomar la rama del módulo.
 - Al terminar: build, prueba del flujo, actualizar "Terminado" y "Pendiente", commit y push.
-- Si se cambia `supabase/schema.sql` o el menú: `python3 tools/gen_menu_seed.py` y `tools/test_server.sh` (requiere `apt-get install postgresql`).
+- Si se cambia `supabase/schema.sql` o el menú: `python3 tools/gen_menu_seed.py` y `tools/test_server.sh` (requiere `apt-get install postgresql`). Si la base de Supabase ya está instalada, agregar además un archivo corto en `supabase/migrations/` (pegar el esquema completo desde el iPhone se corta) y probarlo con `LB_BASE=<commit aplicado> tools/test_server.sh`.
 - Nunca borrar datos de la demo (`lb_demo_v1`) ni del servidor salvo que sea indispensable y la persona usuaria lo apruebe.
