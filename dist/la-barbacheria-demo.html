@@ -1004,7 +1004,7 @@ function tableDetail(n){
   </div>
   <div class="mf">
     ${(t.status==="ocupada"||t.status==="cuenta")&&canRole("cajero")?`<button class="btn ok big" style="flex:1" ${t.orders.length?"":"disabled"} onclick="confirmPaid(${n})">💰 Confirmar pago completo</button>`:""}
-    ${t.status!=="libre"&&srv()&&canRole("gerente")?`<button class="btn" onclick="moveTable(${n})">↔️ Mover</button>`:""}
+    ${t.status!=="libre"&&srv()&&canRole("cajero")?`<button class="btn" onclick="moveTable(${n})">↔️ Mover</button>`:""}
     ${t.status!=="libre"&&(t.status==="pagada"||canRole("cajero"))?`<button class="btn" onclick="ask('¿Liberar la mesa sin código? Se cancela la sesión.',()=>closeTable(${L.branch},${n}))">Liberar</button>`:""}
   </div></div>`);
 }

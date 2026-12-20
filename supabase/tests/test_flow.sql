@@ -153,11 +153,19 @@ select (select x->>'id' from jsonb_array_elements(public.visits_today(0::smallin
 select public.correct_visit(:'v_cerrada'::uuid,0::smallint,8::smallint);
 select pg_temp.ok((select table_no from public.visits where id = :'v_cerrada') = 8, 'corrige la mesa de una cuenta ya cerrada');
 select pg_temp.ok((public.get_state()->'sales'->'0'->>'total')::numeric = 2*189+39, 'la venta del día no cambia al corregir');
+select pg_temp.as_dev('0c');
+select pg_temp.fails(format('select public.correct_visit(%L,0::smallint,2::smallint)', :'v_cerrada'), 'cajero no corrige cuentas cerradas');
+select pg_temp.as_dev('10');
+select public.open_table();
+select (select visit_id::text from public.tables) as v_h5 \gset
+select pg_temp.as_dev('0c');
+select pg_temp.ok((public.correct_visit(:'v_h5'::uuid,0::smallint,10::smallint)->>'ok')::boolean, 'cajero mueve una mesa abierta');
+select pg_temp.fails(format('select public.correct_visit(%L,1::smallint,10::smallint,%L)', :'v_h5', '9090'), 'cajero no mueve a otra sucursal');
 select pg_temp.as_dev('0b');
-select pg_temp.fails(format('select public.correct_visit(%L,0::smallint,2::smallint)', :'v_cerrada'), 'mesero no puede corregir cuentas');
+select pg_temp.fails(format('select public.correct_visit(%L,0::smallint,11::smallint)', :'v_h5'), 'mesero no puede mover ni corregir cuentas');
 select pg_temp.ok((select count(*) from public.audit_log where action in ('mover_cuenta','reemplazar_tablet')) = 0, 'mesero no ve el registro');
 reset role;
-select pg_temp.ok((select count(*) from public.audit_log where action = 'mover_cuenta') = 5, 'cada movimiento quedó registrado');
+select pg_temp.ok((select count(*) from public.audit_log where action = 'mover_cuenta') = 6, 'cada movimiento quedó registrado');
 
 reset role;
 do $$ begin raise notice 'TODAS LAS PRUEBAS PASARON'; end $$;

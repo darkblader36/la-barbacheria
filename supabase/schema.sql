@@ -704,16 +704,18 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
--- Corregir mesa o sucursal de una cuenta (abierta o ya cerrada), por ejemplo si una tablet
--- estuvo mal configurada. Gerente de la sucursal de la cuenta; a otra sucursal, además PIN del dueño.
+-- Corregir mesa o sucursal de una cuenta, por ejemplo si una tablet estuvo mal configurada.
+-- Cuenta abierta dentro de la misma sucursal ("mover mesa"): cajero o más.
+-- Cuenta ya cerrada: gerente. A otra sucursal: además PIN del dueño.
 create or replace function public.correct_visit(p_visit_id uuid, p_branch smallint, p_table smallint,
                                                 p_owner_pin text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare x public.visits; s public.sessions := private.me(); ok boolean;
+declare x public.visits; s public.sessions := private.me(); ok boolean; is_open boolean;
 begin
   select * into x from public.visits where id = p_visit_id;
   if not found then raise exception 'visita_inexistente'; end if;
-  perform private.require_staff(x.branch_id, 'gerente');
+  is_open := exists (select 1 from public.tables t where t.visit_id = x.id);
+  perform private.require_staff(x.branch_id, case when is_open and p_branch = x.branch_id then 'cajero' else 'gerente' end);
   if p_branch <> x.branch_id and s.role <> 'dueno' then
     if private.too_many_attempts('dueno') then return jsonb_build_object('ok', false, 'error', 'bloqueado'); end if;
     ok := private.check_pin(null, 'dueno', coalesce(p_owner_pin, ''));
