@@ -24,6 +24,8 @@ input,textarea{font:inherit;-webkit-user-select:text;user-select:text}
 .rainbow-bar{height:4px;background:var(--rainbow);flex:none}
 .logo{display:flex;align-items:center}
 .logo img{height:30px;display:block}
+.logo,.logo img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-user-drag:none;-webkit-tap-highlight-color:transparent}
+.logo img{pointer-events:none}
 .btn{background:#fff;border:1.5px solid var(--line);padding:11px 18px;border-radius:99px;font-weight:700;display:inline-flex;align-items:center;gap:8px;justify-content:center;box-shadow:var(--sh)}
 .btn.pri{background:var(--red);border-color:var(--red);color:#fff;box-shadow:0 6px 16px rgba(229,50,45,.3)}
 .btn.ok{background:var(--grn);border-color:var(--grn);color:#fff}
@@ -287,7 +289,7 @@ textarea:focus{border-color:var(--red)}
 <!-- ============ MESA: BIENVENIDA ============ -->
 <section id="welcome" class="view hide" onclick="openSession()">
   <div id="wBg"></div>
-  <div class="w-top"><div class="logo" id="wLogo"><img src="logo.jpg" alt="La Barbacheria"></div><div class="mesa-tag" id="wTag"></div></div>
+  <div class="w-top"><div class="logo" id="wLogo"><img src="logo.jpg" alt="La Barbacheria" draggable="false"></div><div class="mesa-tag" id="wTag"></div></div>
   <div class="w-mid">
     <h1 id="wTitle"></h1><p id="wText"></p>
     <button class="btn pri big cta">Ver menú y ordenar →</button>
@@ -299,7 +301,7 @@ textarea:focus{border-color:var(--red)}
 <section id="menu" class="view hide">
   <div class="topwrap">
     <div class="topbar">
-      <div class="logo" id="mLogo"><img src="logo.jpg" alt="La Barbacheria"></div>
+      <div class="logo" id="mLogo"><img src="logo.jpg" alt="La Barbacheria" draggable="false"></div>
       <div class="grow"><div class="t" id="mTitle"></div><small id="mSub"></small></div>
       <button class="btn" onclick="callWaiter()">🙋<span class="lbl"> Mesero</span></button>
       <button class="btn" onclick="openAccount()">🧾<span class="lbl"> Mi cuenta</span></button>
@@ -489,7 +491,7 @@ function srvSession(ses){
   if(ses.branch!=null)L.branch=ses.branch;if(ses.table)L.table=ses.table;
   L.role=ses.role==="mesa"?"mesa":ses.role==="dueno"?"owner":"staff";saveL();return true;
 }
-let rfTm=null,rfBusy=false,rfAgain=false;
+let rfTm=null,rfBusy=false,rfAgain=false,rfLoaded=false;
 function queueRefresh(){clearTimeout(rfTm);rfTm=setTimeout(srvRefresh,150)}
 async function srvRefresh(){
   if(!srv())return;
@@ -498,10 +500,13 @@ async function srvRefresh(){
   try{
     await flushOutbox();
     const st=await rpc("get_state");
-    const prev=orderSnap(),pv=L.role==="mesa"&&T().status!=="libre"&&T().status!=="pagada"?T().visitId:null;
+    const prev=orderSnap(),pv=L.role==="mesa"&&T().status!=="libre"&&T().status!=="pagada"?T().visitId:null,
+          was=rfLoaded&&L.role==="mesa"?{b:L.branch,t:L.table,vid:T().visitId||null}:null;
     if(srvSession(st.session)){srvApply(st);srvSubscribe();onRemoteChange()}
     setNet(true);render();notifyMesa(prev);refreshLive();
     if(pv&&L.role==="mesa"&&T().visitId!==pv)checkMoved(pv);
+    if(was&&L.role==="mesa"&&was.b===L.branch&&was.t===L.table&&T().visitId&&T().visitId!==was.vid&&T().orders.length&&T().orders.every(o=>!prev||!(o.id in prev)))arrived();
+    rfLoaded=true;
   }catch(e){setNet(false)}
   finally{rfBusy=false;if(rfAgain){rfAgain=false;queueRefresh()}}
 }
@@ -569,6 +574,8 @@ async function checkMoved(vid){
     closeModal();modal(`<div class="modal"><div class="mb center" style="padding:26px 20px 8px"><div class="big-em">↔️</div><h3 style="margin:0 0 6px">Tu cuenta pasó a ${where}</h3><p style="color:var(--mut);margin:0">El personal la movió. Puedes verla y pagarla en la tablet de esa mesa.</p></div><div class="mf"><button class="btn pri" style="flex:1" onclick="closeModal()">Entendido</button></div></div>`);beep();
   }catch(e){}
 }
+/* esta mesa recibió una cuenta movida desde otra mesa (los clientes se cambiaron de lugar) */
+function arrived(){closeModal();modal(`<div class="modal"><div class="mb center" style="padding:26px 20px 8px"><div class="big-em">👋</div><h3 style="margin:0 0 6px">Aquí está tu cuenta</h3><p style="color:var(--mut);margin:0">El personal pasó tu cuenta a esta mesa (${T().orders.length} pedido${T().orders.length>1?"s":""}). Puedes seguir pidiendo y pagar desde aquí.</p></div><div class="mf"><button class="btn" style="flex:1" onclick="openAccount()">Ver mi cuenta</button><button class="btn pri" style="flex:1" onclick="closeModal()">Entendido</button></div></div>`);beep()}
 function notifyMesa(prev){if(!prev||L.role!=="mesa")return;if(T().orders.some(o=>o.status==="listo"&&prev[o.id]&&prev[o.id]!=="listo")){toast("🍽️ ¡Tu pedido está listo! Va en camino a tu mesa.","#2fa84f");beep()}}
 
 /* ---------- navegación ---------- */
@@ -685,7 +692,7 @@ function askPin(ok,title,pin){
 }
 /* mantener presionado el logo 3 s = salir (requiere PIN) */
 function longPress(el){let tm;const st=e=>{e.stopPropagation();tm=setTimeout(()=>{try{navigator.vibrate&&navigator.vibrate(60)}catch(x){}goSetup()},5000)},en=()=>clearTimeout(tm);
-  el.addEventListener("touchstart",st,{passive:true});el.addEventListener("mousedown",st);
+  el.addEventListener("touchstart",st,{passive:true});el.addEventListener("contextmenu",e=>e.preventDefault());el.addEventListener("mousedown",st);
   ["touchend","touchcancel","mouseup","mouseleave"].forEach(x=>el.addEventListener(x,en));el.addEventListener("click",e=>e.stopPropagation())}
 
 /* ---------- mesa: bienvenida ---------- */
@@ -861,7 +868,7 @@ function renderBilling(){
   const t=T();const tt=totals(t);
   const paid=t.status==="pagada";
   $("billingBody").innerHTML=`<div class="center">
-    <div class="logo" id="bLogo" style="justify-content:center;display:inline-flex"><img src="${document.querySelector('#wLogo img').src}" style="height:46px"></div>
+    <div class="logo" id="bLogo" style="justify-content:center;display:inline-flex"><img src="${document.querySelector('#wLogo img').src}" style="height:46px" draggable="false"></div>
     <div class="big-em">${paid?"✅":"🧾"}</div>
     <h1 style="margin:0">${paid?"¡Gracias por tu visita!":"Tu cuenta va en camino"}</h1>
     <p style="color:var(--mut);font-size:18px">${paid?"Pago confirmado. ¡Te esperamos pronto en La Barbacheria!":`Mesa ${L.table} · Pago con <b>${esc(t.method)}</b>. Tu mesero llegará en un momento.`}</p>
