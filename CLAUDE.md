@@ -30,7 +30,7 @@ img/                       fotos de demostración (Unsplash) y img/CREDITS.md co
 dist/                      versión de un solo archivo para el celular (generada)
 tools/build_single.py      genera dist/
 tools/gen_menu_seed.py     genera supabase/seed_menu.sql desde MENU de index.html
-tools/test_server.sh       prueba el esquema en un Postgres local (46 pruebas)
+tools/test_server.sh       prueba el esquema en un Postgres local (48 pruebas)
 supabase/schema.sql        tablas, RLS, funciones del negocio y tiempo real
 supabase/seed_menu.sql     menú y precios para el servidor (generado)
 supabase/README.md         instalación en Supabase y permisos por rol
@@ -84,7 +84,7 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - Servidor, avance 1 (rama `feature/servidor`, sin integrar todavía): esquema de Supabase probado localmente. La app todavía no lo usa.
 
 ## Servidor: avances (rama `feature/servidor`)
-- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, 46 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
+- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, 48 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
 - [ ] **Avance 2:** capa de datos en `index.html` con modo demo (localStorage, sin tocar sus datos) y modo servidor.
 - [ ] **Avance 3:** pantallas de acceso con PIN y vinculación de tablets.
 - [ ] **Avance 4:** tiempo real en panel y vista del dueño.

@@ -111,9 +111,15 @@ select pg_temp.ok((public.get_state()->'sales'->'0'->>'total')::numeric = 2*189+
 select pg_temp.ok(jsonb_typeof(public.get_state()->'sales'->'2') = 'object', 'dueño ve las 3 sucursales');
 select pg_temp.ok((select count(*) from public.audit_log) >= 8, 'todo quedó en el registro de cambios');
 
+-- 8b. Lectura directa (la usa el tiempo real): solo lo permitido
+select pg_temp.as_dev('0b');
+select pg_temp.ok((select count(*) from public.tables) = 12, 'lectura directa de mesas permitida (tiempo real)');
+select pg_temp.ok((select count(*) from public.orders) >= 0, 'lectura directa de pedidos permitida');
+
 -- 9. Escritura directa bloqueada
 select pg_temp.fails($q$update public.tables set status = 'libre'$q$, 'no se puede escribir directo en tablas');
-select pg_temp.ok((select count(*) from public.role_pins) = 0 and (select count(*) from public.pin_attempts) = 0, 'nadie lee los PIN ni los intentos');
+select pg_temp.fails($q$select * from public.role_pins$q$, 'nadie lee los PIN');
+select pg_temp.fails($q$select * from public.pin_attempts$q$, 'nadie lee los intentos de PIN');
 select pg_temp.fails($q$select private.admin_set_pin(0::smallint,'gerente','1')$q$, 'admin_set_pin no es accesible por la API');
 
 reset role;

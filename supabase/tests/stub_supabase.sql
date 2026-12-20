@@ -14,5 +14,5 @@ do $$ begin
   if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     create publication supabase_realtime; end if;
 end $$;
--- Supabase da SELECT en public a estos roles por defecto
-alter default privileges in schema public grant select on tables to anon, authenticated;
+-- Como en un proyecto nuevo de Supabase con tablas creadas por la API:
+-- sin permisos automáticos. El esquema debe darlos explícitamente.

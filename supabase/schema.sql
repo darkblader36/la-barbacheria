@@ -701,6 +701,14 @@ begin
   end loop;
 end $$;
 
+-- Permiso explícito de lectura (las reglas RLS de abajo deciden qué filas ve cada uno).
+-- Hace falta para el tiempo real: los proyectos nuevos de Supabase no lo dan por defecto.
+grant usage on schema public to authenticated;
+grant select on public.branches, public.menu_items, public.menu_extras, public.sold_out, public.visits, public.tables,
+  public.visit_secrets, public.orders, public.order_items, public.calls, public.payments, public.sessions, public.audit_log
+  to authenticated;
+revoke all on public.role_pins, public.pin_attempts from anon, authenticated;
+
 drop policy if exists r on public.branches;      create policy r on public.branches      for select to authenticated using (true);
 drop policy if exists r on public.menu_items;    create policy r on public.menu_items    for select to authenticated using (true);
 drop policy if exists r on public.menu_extras;   create policy r on public.menu_extras   for select to authenticated using (true);
