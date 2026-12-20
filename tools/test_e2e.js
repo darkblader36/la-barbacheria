@@ -71,6 +71,7 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
   await A.waitForTimeout(700);for(const d of code)await A.click(`#ccPad button[data-k="${d}"]`);
   await wait(A,()=>T().status==='libre'&&T().orders.length===0);ok(true,'código correcto libera la mesa');
   await wait(C,()=>S.branches[9][1].status==='libre');ok(true,'el panel ve la mesa libre');
+  ok(await A.evaluate(()=>getComputedStyle(document.querySelector('#mLogo img')).pointerEvents==='none'&&getComputedStyle(document.querySelector('#mLogo img')).webkitTouchCallout!=='default'),'el logo no abre el menú de la imagen al mantenerlo presionado');
   // una sola tablet por mesa
   const D=await device(b,'tablet2');await D.click('text=Tablet de mesa');await D.evaluate(()=>suBranch(9));
   await wait(D,()=>(document.querySelector('.tbtn[data-n="1"] small')||{}).textContent==='Ya vinculada');ok(true,'otra tablet ve la mesa 1 como "Ya vinculada"');
@@ -91,7 +92,11 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
   await C.evaluate(()=>moveTable(2));await C.waitForSelector('#modalRoot .tbtn[onclick*="moveTo"]');
   ok(await C.evaluate(()=>[...document.querySelectorAll('#modalRoot .tbtn')].find(b=>b.querySelector('b').textContent==='1').innerText.includes('sin tablet')),'al mover, el panel muestra qué mesas no tienen tablet');
   await C.evaluate(()=>closeModal());
+  // otra tablet queda en la mesa 1 (libre) para recibir la cuenta
+  ok(await D.evaluate(v=>{L.branch=9;return srvPairTry(1,v)},PINS.gerente)===true,'segunda tablet vinculada a la mesa 1 (libre)');
+  await D.evaluate(()=>{L.table=1;pairDone()});await wait(D,()=>L.role==='mesa'&&SRV.role==='mesa'&&T().status==='libre');await D.waitForTimeout(1500);
   ok(await C.evaluate(v=>doCorrect(v,9,1),vid)===true,'el cajero mueve la cuenta de la mesa 2 a la 1');
+  await wait(D,()=>T().orders.length===1&&document.querySelector('#modalRoot').innerText.includes('Aquí está tu cuenta'));ok(true,'la tablet de la mesa 1 recibe la cuenta y lo avisa');
   await wait(A,()=>document.querySelector('#modalRoot').innerText.includes('Tu cuenta pasó a la mesa 1'));ok(true,'la tablet de la mesa 2 avisa a qué mesa pasó la cuenta');
   ok(await A.evaluate(()=>L.table===2&&T().status==='libre'),'la tablet de la mesa 2 sigue en su mesa, lista para nuevos clientes');
   await wait(B,()=>S.branches[9][1].orders.length===1&&S.branches[9][2].status==='libre');ok(true,'el mesero ve el cambio de mesa en vivo');
