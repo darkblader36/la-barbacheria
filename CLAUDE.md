@@ -30,7 +30,7 @@ img/                       fotos de demostración (Unsplash) y img/CREDITS.md co
 dist/                      versión de un solo archivo para el celular (generada)
 tools/build_single.py      genera dist/
 tools/gen_menu_seed.py     genera supabase/seed_menu.sql desde MENU de index.html
-tools/test_server.sh       prueba el esquema en un Postgres local (75 pruebas; LB_BASE=<commit> prueba las migraciones)
+tools/test_server.sh       prueba el esquema en un Postgres local (77 pruebas; LB_BASE=<commit> prueba las migraciones)
 tools/test_e2e.js          prueba de punta a punta contra Supabase (sucursal de pruebas)
 vendor/supabase.js         librería oficial supabase-js (MIT), incluida para no depender de otro sitio
 supabase/schema.sql        tablas, RLS, funciones del negocio y tiempo real
@@ -87,12 +87,13 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - Servidor (integrado a `main`): Supabase instalado; cada dispositivo elige Demo o Restaurante (servidor); la app funciona en modo servidor con PIN por rol, vinculación de tablets y tiempo real entre dispositivos, probado con tres dispositivos simulados.
 
 ## Servidor: avances (rama `feature/servidor`)
-- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, hoy 75 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
+- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, hoy 77 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
 - [x] **Avance 2:** modo por dispositivo en `index.html`: "Demo" (localStorage, igual que antes) o "Restaurante (servidor)". En modo servidor no se escribe `lb_demo_v1`.
 - [x] **Avance 3:** acceso con PIN verificado por el servidor (mesero, cajero, gerente por sucursal; dueño global) y vinculación de tablets con PIN de gerente. El rol lo dicta el servidor y sobrevive a recargas. Salir pide PIN.
 - [x] **Avance 4:** tiempo real por sucursal (Supabase Realtime, aviso en ~1 s) con lectura de respaldo cada 20 s; indicador "En línea / Sin conexión"; bandeja de pedidos por enviar que se reintenta sin duplicar.
 - [x] Integrado a `main` (publicado en GitHub Pages); la demo sigue siendo el modo por defecto.
 - [x] **Ajustes tras la prueba real:** estado del pedido en vivo en la cuenta y aviso "¡Tu pedido está listo!"; una sola tablet por mesa (avisa "Ya vinculada" y permite reemplazar con PIN); al cambiar de mesa la cuenta abierta se mueve con la tablet (otra sucursal pide PIN del dueño); botón ↔️ Mover mesa (cajero o más) y pestaña 🛠️ Correcciones (gerente o más) para corregir cuentas del día, todo en `audit_log`. Aplicado en Supabase con `supabase/migrations/002_menu_gerente.sql` y probado; integrado a `main`.
+- [ ] **Mover mesa, corrección tras la prueba real:** al mover una cuenta, la tablet de la mesa de origen avisa "Tu cuenta pasó a la mesa N" y queda lista para nuevos clientes; la cuenta se ve en la tablet de la mesa destino; el panel marca las mesas "sin tablet" y pide confirmar. Falta aplicar `supabase/migrations/003_aviso_mover.sql` en Supabase y correr `tools/test_e2e.js`.
 - [ ] **Avance 5:** prueba en dispositivos reales (un iPhone y dos Android: tablet de mesa, panel y dueño).
 - Proyecto Supabase `La Barbacheria` (us-east-1): esquema, menú, PIN de las 3 sucursales y acceso anónimo listos. La URL y la clave *publishable* están en `index.html` (son públicas).
 - Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (33 verificaciones con cuatro dispositivos simulados: vinculación, una tablet por mesa, menú secreto, cambio de mesa con su cuenta, mover mesa por cajero, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
