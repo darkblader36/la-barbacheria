@@ -89,7 +89,9 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - [ ] **Avance 3:** pantallas de acceso con PIN y vinculación de tablets.
 - [ ] **Avance 4:** tiempo real en panel y vista del dueño.
 - [ ] **Avance 5:** prueba con 2 o 3 dispositivos e integración a `main`.
-- Falta del usuario: crear el proyecto en Supabase (región East US) e instalarlo según `supabase/README.md`. Solo compartir `Project URL` y `anon public key`.
+- Proyecto Supabase creado (us-east-1). Esquema, menú y tiempo real cargados y verificados (15 tablas, 30 productos, 36 mesas, 17 funciones).
+- Pendiente del usuario: activar **Anonymous Sign-Ins** en el panel (Authentication → Providers), cargar los PIN con `admin_set_pin` y mandar la Project URL y la anon key. La API no tiene permiso para cambiar esa opción.
+- Acceso de Claude a Supabase: token temporal en el entorno, a revocar al terminar.
 
 ## Pendiente, en orden
 1. **Servidor en tiempo real**: base de datos, sincronización entre tablets, panel y dueño, y acceso por PIN y rol. *Opus, esfuerzo medio. Prerrequisito de todo lo siguiente. En curso (ver avances arriba).*
