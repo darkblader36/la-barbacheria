@@ -161,6 +161,9 @@ select (select visit_id::text from public.tables) as v_h5 \gset
 select pg_temp.as_dev('0c');
 select pg_temp.ok((public.correct_visit(:'v_h5'::uuid,0::smallint,10::smallint)->>'ok')::boolean, 'cajero mueve una mesa abierta');
 select pg_temp.fails(format('select public.correct_visit(%L,1::smallint,10::smallint,%L)', :'v_h5', '9090'), 'cajero no mueve a otra sucursal');
+select pg_temp.as_dev('10');
+select pg_temp.ok((public.get_state()#>>'{tables,0,status}') = 'libre', 'la tablet de origen queda libre tras mover');
+select pg_temp.ok((public.visit_moved(:'v_h5'::uuid)->>'table')::int = 10, 'la tablet de origen sabe a qué mesa pasó la cuenta');
 select pg_temp.as_dev('0b');
 select pg_temp.fails(format('select public.correct_visit(%L,0::smallint,11::smallint)', :'v_h5'), 'mesero no puede mover ni corregir cuentas');
 select pg_temp.ok((select count(*) from public.audit_log where action in ('mover_cuenta','reemplazar_tablet')) = 0, 'mesero no ve el registro');

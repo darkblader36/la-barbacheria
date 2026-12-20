@@ -498,9 +498,10 @@ async function srvRefresh(){
   try{
     await flushOutbox();
     const st=await rpc("get_state");
-    const prev=orderSnap();
+    const prev=orderSnap(),pv=L.role==="mesa"&&T().status!=="libre"&&T().status!=="pagada"?T().visitId:null;
     if(srvSession(st.session)){srvApply(st);srvSubscribe();onRemoteChange()}
     setNet(true);render();notifyMesa(prev);refreshLive();
+    if(pv&&L.role==="mesa"&&T().visitId!==pv)checkMoved(pv);
   }catch(e){setNet(false)}
   finally{rfBusy=false;if(rfAgain){rfAgain=false;queueRefresh()}}
 }
@@ -561,6 +562,13 @@ function closeModal(){liveModal=null;$("modalRoot").innerHTML=""}
 function refreshLive(){if(!liveModal||!$("modalRoot").innerHTML)return;const f=liveModal,mb=document.querySelector("#modalRoot .mb"),st=mb?mb.scrollTop:0;f();const m2=document.querySelector("#modalRoot .mb");if(m2)m2.scrollTop=st}
 /* la tablet avisa cuando un pedido queda listo */
 function orderSnap(){return L.role==="mesa"&&S.branches[L.branch]&&T()?Object.fromEntries(T().orders.map(o=>[o.id,o.status])):null}
+/* la cuenta de esta mesa se movió desde el panel: avisar a dónde, y la tablet queda lista para nuevos clientes */
+async function checkMoved(vid){
+  try{const r=await rpc("visit_moved",{p_visit_id:vid});if(!r||r.table==null)return;
+    const where=r.branch===L.branch?`la mesa ${r.table}`:`${BRANCHES[r.branch]||"otra sucursal"} · mesa ${r.table}`;
+    closeModal();modal(`<div class="modal"><div class="mb center" style="padding:26px 20px 8px"><div class="big-em">↔️</div><h3 style="margin:0 0 6px">Tu cuenta pasó a ${where}</h3><p style="color:var(--mut);margin:0">El personal la movió. Puedes verla y pagarla en la tablet de esa mesa.</p></div><div class="mf"><button class="btn pri" style="flex:1" onclick="closeModal()">Entendido</button></div></div>`);beep();
+  }catch(e){}
+}
 function notifyMesa(prev){if(!prev||L.role!=="mesa")return;if(T().orders.some(o=>o.status==="listo"&&prev[o.id]&&prev[o.id]!=="listo")){toast("🍽️ ¡Tu pedido está listo! Va en camino a tu mesa.","#2fa84f");beep()}}
 
 /* ---------- navegación ---------- */
@@ -998,12 +1006,20 @@ function tableDetail(n){
     ${t.status!=="libre"&&(t.status==="pagada"||canRole("cajero"))?`<button class="btn" onclick="ask('¿Liberar la mesa sin código? Se cancela la sesión.',()=>closeTable(${L.branch},${n}))">Liberar</button>`:""}
   </div></div>`);
 }
-/* mover la cuenta abierta de una mesa a otra mesa libre de la sucursal (gerente) */
-function moveTable(n){
-  const t=S.branches[L.branch][n];
+/* mover la cuenta abierta de una mesa a otra mesa libre de la sucursal (cajero o más) */
+const MV={vid:null,m:null};
+async function moveTable(n){
+  const t=S.branches[L.branch][n];let tabs=null;
+  try{tabs=await rpc("linked_tables",{p_branch:L.branch})}catch(e){}
+  const has=m=>tabs&&tabs.includes(m);
   modal(`<div class="modal"><div class="mh"><h3>↔️ Mover la cuenta de la mesa ${n}</h3><button class="x" onclick="tableDetail(${n})">✕</button></div>
-  <div class="mb"><p style="margin-top:0;color:var(--mut)">Elige la mesa libre a la que pasa la cuenta. La tablet de la mesa ${n} deberá cambiarse desde su menú del gerente.</p>
-  <div class="table-grid">${tablesArr().map(({n:m,t:x})=>`<button class="tbtn ${x.status!=="libre"?"busy":""}" ${x.status!=="libre"?"disabled":""} onclick="doCorrect('${t.visitId}',${L.branch},${m})"><b>${m}</b><small>${x.status==="libre"?"Libre":"Ocupada"}</small></button>`).join("")}</div></div></div>`);
+  <div class="mb"><p style="margin-top:0;color:var(--mut)">Elige la mesa libre a la que se cambian los clientes. La cuenta se verá en la tablet de esa mesa; la tablet de la mesa ${n} queda lista para nuevos clientes (no hay que tocarla).</p>
+  <div class="table-grid">${tablesArr().map(({n:m,t:x})=>`<button class="tbtn ${x.status!=="libre"?"busy":""}" ${x.status!=="libre"?"disabled":""} onclick="moveTo('${t.visitId}',${m},${tabs&&!has(m)?1:0})"><b>${m}</b><small>${x.status!=="libre"?"Ocupada":tabs&&!has(m)?"Libre · sin tablet":"Libre"}</small></button>`).join("")}</div></div></div>`);
+}
+function moveTo(vid,m,noTab){
+  if(!noTab)return doCorrect(vid,L.branch,m);
+  MV.vid=vid;MV.m=m;
+  ask(`La mesa ${m} no tiene tablet. Los clientes no verán su cuenta; el cobro y el cierre se harán desde el panel. ¿Mover de todos modos?`,()=>doCorrect(MV.vid,L.branch,MV.m));
 }
 async function doCorrect(vid,b,m,ownerPin){
   closeModal();

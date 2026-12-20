@@ -88,7 +88,12 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
   const vid=await C.evaluate(()=>S.branches[9][2].visitId);
   const rm=await B.evaluate(v=>rpc('correct_visit',{p_visit_id:v,p_branch:9,p_table:1,p_owner_pin:null}).then(()=>'movió',e=>e.message),vid);
   ok(rm.includes('sin_permiso'),'el servidor no deja al mesero mover la cuenta');
+  await C.evaluate(()=>moveTable(2));await C.waitForSelector('#modalRoot .tbtn[onclick*="moveTo"]');
+  ok(await C.evaluate(()=>[...document.querySelectorAll('#modalRoot .tbtn')].find(b=>b.querySelector('b').textContent==='1').innerText.includes('sin tablet')),'al mover, el panel muestra qué mesas no tienen tablet');
+  await C.evaluate(()=>closeModal());
   ok(await C.evaluate(v=>doCorrect(v,9,1),vid)===true,'el cajero mueve la cuenta de la mesa 2 a la 1');
+  await wait(A,()=>document.querySelector('#modalRoot').innerText.includes('Tu cuenta pasó a la mesa 1'));ok(true,'la tablet de la mesa 2 avisa a qué mesa pasó la cuenta');
+  ok(await A.evaluate(()=>L.table===2&&T().status==='libre'),'la tablet de la mesa 2 sigue en su mesa, lista para nuevos clientes');
   await wait(B,()=>S.branches[9][1].orders.length===1&&S.branches[9][2].status==='libre');ok(true,'el mesero ve el cambio de mesa en vivo');
   // limpieza: mesas libres y tablets de prueba desvinculadas
   for(const n of [1,2])await C.evaluate(n=>rpc('release_table',{p_branch:9,p_table:n}),n);
