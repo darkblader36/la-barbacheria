@@ -9,7 +9,8 @@ insert into auth.users values ('00000000-0000-0000-0000-00000000000a'),  -- tabl
   ('00000000-0000-0000-0000-00000000000e'),  -- atacante
   ('00000000-0000-0000-0000-00000000000f'),  -- mesero Morelos
   ('00000000-0000-0000-0000-000000000010'),  -- segunda tablet
-  ('00000000-0000-0000-0000-000000000011')   -- gerente
+  ('00000000-0000-0000-0000-000000000011'),  -- gerente
+  ('00000000-0000-0000-0000-000000000012')   -- tercera tablet
 on conflict do nothing;
 -- PIN de PRUEBA (solo en este Postgres local)
 select private.admin_set_pin(0::smallint,'mesero','1111'), private.admin_set_pin(0::smallint,'cajero','2222'),
@@ -19,7 +20,7 @@ select private.admin_set_pin(0::smallint,'mesero','1111'), private.admin_set_pin
 create or replace function pg_temp.as_dev(u text) returns void language sql as
   $$ select set_config('test.uid', '00000000-0000-0000-0000-0000000000' || u, false) $$;
 create or replace function pg_temp.ok(cond boolean, msg text) returns void language plpgsql as
-  $$ begin if not cond then raise exception 'FALLÓ: %', msg; end if; raise notice 'ok  %', msg; end $$;
+  $$ begin if not coalesce(cond,false) then raise exception 'FALLÓ: %', msg; end if; raise notice 'ok  %', msg; end $$;
 -- espera un error: ejecuta sql y verifica que falle
 create or replace function pg_temp.fails(q text, msg text) returns void language plpgsql as $$
 begin
@@ -157,6 +158,7 @@ select pg_temp.as_dev('0c');
 select pg_temp.fails(format('select public.correct_visit(%L,0::smallint,2::smallint)', :'v_cerrada'), 'cajero no corrige cuentas cerradas');
 select pg_temp.as_dev('10');
 select public.open_table();
+select public.place_order(gen_random_uuid(), '[{"pid":"b1","qty":1}]');
 select (select visit_id::text from public.tables) as v_h5 \gset
 select pg_temp.as_dev('0c');
 select pg_temp.ok((public.correct_visit(:'v_h5'::uuid,0::smallint,10::smallint)->>'ok')::boolean, 'cajero mueve una mesa abierta');
@@ -171,13 +173,23 @@ select pg_temp.ok(public.send_visit(10::smallint,'3333')->>'error' = 'destino_oc
 select pg_temp.ok((public.send_visit(11::smallint,'3333')->>'ok')::boolean, 'la tablet pasa su cuenta a otra mesa con PIN de gerente');
 select pg_temp.ok((public.get_state()#>>'{tables,0,status}') = 'libre', 'la tablet queda libre tras pasar su cuenta');
 select pg_temp.ok(public.send_visit(12::smallint,'3333')->>'error' = 'sin_cuenta', 'sin cuenta abierta no hay nada que pasar');
+select public.open_table();
+select public.place_order(gen_random_uuid(), '[{"pid":"b1","qty":1}]');
+select pg_temp.as_dev('12');
+select pg_temp.ok((public.pair_table(0::smallint,12::smallint,'3333')->>'ok')::boolean, 'otra tablet en la mesa 12');
+select public.open_table();
+select pg_temp.as_dev('10');
+select pg_temp.ok((public.send_visit(12::smallint,'3333')->>'ok')::boolean, 'se pasa la cuenta a una mesa abierta sin pedidos');
+select pg_temp.as_dev('12');
+select pg_temp.ok((public.get_state()#>>'{tables,0,status}') = 'ocupada' and jsonb_array_length(public.get_state()#>'{tables,0,orders}') = 1, 'la mesa 12 recibe la cuenta');
+select pg_temp.as_dev('10');
 select pg_temp.as_dev('0b');
 select pg_temp.fails($q$select public.send_visit(12::smallint,'3333')$q$, 'el personal no usa la función de la tablet');
 select pg_temp.as_dev('0b');
 select pg_temp.fails(format('select public.correct_visit(%L,0::smallint,11::smallint)', :'v_h5'), 'mesero no puede mover ni corregir cuentas');
 select pg_temp.ok((select count(*) from public.audit_log where action in ('mover_cuenta','reemplazar_tablet')) = 0, 'mesero no ve el registro');
 reset role;
-select pg_temp.ok((select count(*) from public.audit_log where action = 'mover_cuenta') = 7, 'cada movimiento quedó registrado');
+select pg_temp.ok((select count(*) from public.audit_log where action = 'mover_cuenta') = 8, 'cada movimiento quedó registrado');
 
 reset role;
 do $$ begin raise notice 'TODAS LAS PRUEBAS PASARON'; end $$;

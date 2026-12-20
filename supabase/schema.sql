@@ -354,6 +354,25 @@ begin
   return jsonb_build_object('ok', true, 'role', p_role, 'branch', p_branch);
 end $$;
 
+-- Una mesa cuenta como libre si solo se abrió en la tablet (tocaron "empezar") pero no tiene
+-- pedidos, llamados ni pagos: esa visita vacía se cancela y la mesa queda libre.
+create or replace function private.free_if_empty(b smallint, t smallint) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare tb public.tables;
+begin
+  select * into tb from public.tables where branch_id = b and table_no = t for update;
+  if not found then return false; end if;
+  if tb.status = 'libre' then return true; end if;
+  if tb.status <> 'ocupada'
+     or exists (select 1 from public.orders where visit_id = tb.visit_id)
+     or exists (select 1 from public.calls where visit_id = tb.visit_id)
+     or exists (select 1 from public.payments where visit_id = tb.visit_id) then return false; end if;
+  update public.visits set closed_at = now(), cancelled = true where id = tb.visit_id;
+  update public.tables set status = 'libre', visit_id = null where branch_id = b and table_no = t;
+  perform private.audit('cancelar_mesa_vacia', 'visit', tb.visit_id::text, b, jsonb_build_object('mesa', t));
+  return true;
+end $$;
+
 -- Mueve una visita (cuenta) a otra mesa o sucursal. Si está abierta, la mesa destino debe estar libre.
 create or replace function private.move_visit(v uuid, b smallint, t smallint) returns void
 language plpgsql security definer set search_path = '' as $$
@@ -366,7 +385,7 @@ begin
   if not found then raise exception 'mesa_invalida'; end if;
   select * into src from public.tables where visit_id = v for update;
   if found then                                   -- cuenta abierta: se mueve la mesa completa
-    if dst.status <> 'libre' then raise exception 'destino_ocupado'; end if;
+    if not private.free_if_empty(b, t) then raise exception 'destino_ocupado'; end if;
     update public.tables set status = src.status, visit_id = v where branch_id = b and table_no = t;
     update public.tables set status = 'libre', visit_id = null where branch_id = src.branch_id and table_no = src.table_no;
   end if;
@@ -413,7 +432,7 @@ begin
     if v is not null then
       if me.branch_id <> p_branch and not is_owner then
         return jsonb_build_object('ok', false, 'error', 'requiere_dueno'); end if;
-      if (select status from public.tables where branch_id = p_branch and table_no = p_table) <> 'libre' then
+      if not private.free_if_empty(p_branch, p_table) then
         return jsonb_build_object('ok', false, 'error', 'destino_ocupado'); end if;
       perform private.move_visit(v, p_branch, p_table);
     end if;
@@ -465,7 +484,7 @@ begin
   if src.status = 'pagada' then return jsonb_build_object('ok', false, 'error', 'ya_pagada'); end if;
   select * into dst from public.tables where branch_id = me.branch_id and table_no = p_table;
   if not found or p_table = me.table_no then return jsonb_build_object('ok', false, 'error', 'mesa_invalida'); end if;
-  if dst.status <> 'libre' then return jsonb_build_object('ok', false, 'error', 'destino_ocupado'); end if;
+  if not private.free_if_empty(me.branch_id, p_table) then return jsonb_build_object('ok', false, 'error', 'destino_ocupado'); end if;
   perform private.move_visit(src.visit_id, me.branch_id, p_table);
   return jsonb_build_object('ok', true, 'table', p_table);
 end $$;

@@ -95,6 +95,7 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
   // otra tablet queda en la mesa 1 (libre) para recibir la cuenta
   ok(await D.evaluate(v=>{L.branch=9;return srvPairTry(1,v)},PINS.gerente)===true,'segunda tablet vinculada a la mesa 1 (libre)');
   await D.evaluate(()=>{L.table=1;pairDone()});await wait(D,()=>L.role==='mesa'&&SRV.role==='mesa'&&T().status==='libre');await D.waitForTimeout(1500);
+  await D.evaluate(()=>openSession());await wait(C,()=>S.branches[9][1].status==='ocupada');ok(true,'la mesa 1 se abre en su tablet sin pedir nada');await D.waitForTimeout(1000);
   ok(await C.evaluate(v=>doCorrect(v,9,1),vid)===true,'el cajero mueve la cuenta de la mesa 2 a la 1');
   await wait(D,()=>T().orders.length===1&&document.querySelector('#modalRoot').innerText.includes('Aquí está tu cuenta'));ok(true,'la tablet de la mesa 1 recibe la cuenta y lo avisa');
   await wait(A,()=>document.querySelector('#modalRoot').innerText.includes('Tu cuenta pasó a la mesa 1'));ok(true,'la tablet de la mesa 2 avisa a qué mesa pasó la cuenta');
@@ -103,6 +104,7 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
   // la tablet de la mesa 1 pasa la cuenta a la mesa 2 desde el menú del gerente
   await A.evaluate(()=>closeModal());await D.evaluate(()=>closeModal());
   ok(await D.evaluate(v=>srvCheckManager(v),PINS.gerente)===true,'mesa 1 abre el menú del gerente');
+  await A.evaluate(()=>openSession());await wait(C,()=>S.branches[9][2].status==='ocupada');await A.waitForTimeout(1000);
   await D.evaluate(()=>showSecretMenu());await D.click('text=Pasar la cuenta a otra mesa');
   await D.waitForSelector('#modalRoot .tbtn[onclick*="sendVisitAsk(2"]');await D.click('#modalRoot .tbtn[onclick*="sendVisitAsk(2"]');
   await D.click('text=Sí, continuar');

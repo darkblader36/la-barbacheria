@@ -665,7 +665,7 @@ function showSecretMenu(){
 async function sendVisitPick(){
   let tabs=null;try{tabs=await rpc("linked_tables",{p_branch:L.branch})}catch(e){}
   modal(`<div class="modal"><div class="mh"><h3>📤 ¿A qué mesa pasa la cuenta?</h3><button class="x" onclick="SM.pin=null;closeModal()">✕</button></div>
-  <div class="mb"><p style="margin-top:0;color:var(--mut)">La cuenta de la mesa ${L.table} (${T().orders.length} pedido${T().orders.length===1?"":"s"}) aparecerá en la tablet de la mesa elegida, que debe estar libre. Esta tablet queda lista para nuevos clientes.</p>
+  <div class="mb"><p style="margin-top:0;color:var(--mut)">La cuenta de la mesa ${L.table} (${T().orders.length} pedido${T().orders.length===1?"":"s"}) aparecerá en la tablet de la mesa elegida, que debe estar libre o sin pedidos. Esta tablet queda lista para nuevos clientes.</p>
   <div class="table-grid">${Array.from({length:TABLES},(_,i)=>i+1).filter(m=>m!==L.table).map(m=>`<button class="tbtn" onclick="sendVisitAsk(${m},${tabs&&!tabs.includes(m)?1:0})"><b>${m}</b><small>${tabs?(tabs.includes(m)?"Con tablet":"Sin tablet"):""}</small></button>`).join("")}</div></div></div>`);
 }
 const SV={m:null};
@@ -1036,7 +1036,7 @@ async function moveTable(n){
   const has=m=>tabs&&tabs.includes(m);
   modal(`<div class="modal"><div class="mh"><h3>↔️ Mover la cuenta de la mesa ${n}</h3><button class="x" onclick="tableDetail(${n})">✕</button></div>
   <div class="mb"><p style="margin-top:0;color:var(--mut)">Elige la mesa libre a la que se cambian los clientes. La cuenta se verá en la tablet de esa mesa; la tablet de la mesa ${n} queda lista para nuevos clientes (no hay que tocarla).</p>
-  <div class="table-grid">${tablesArr().map(({n:m,t:x})=>`<button class="tbtn ${x.status!=="libre"?"busy":""}" ${x.status!=="libre"?"disabled":""} onclick="moveTo('${t.visitId}',${m},${tabs&&!has(m)?1:0})"><b>${m}</b><small>${x.status!=="libre"?"Ocupada":tabs&&!has(m)?"Libre · sin tablet":"Libre"}</small></button>`).join("")}</div></div></div>`);
+  <div class="table-grid">${tablesArr().map(({n:m,t:x})=>{const free=m!==n&&(x.status==="libre"||(x.status==="ocupada"&&!x.orders.length&&!(x.calls||[]).length));return `<button class="tbtn ${free?"":"busy"}" ${free?"":"disabled"} onclick="moveTo('${t.visitId}',${m},${tabs&&!has(m)?1:0})"><b>${m}</b><small>${m===n?"Esta mesa":!free?"Ocupada":tabs&&!has(m)?"Libre · sin tablet":"Libre"}</small></button>`}).join("")}</div></div></div>`);
 }
 function moveTo(vid,m,noTab){
   if(!noTab)return doCorrect(vid,L.branch,m);
