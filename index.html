@@ -47,6 +47,56 @@ input,textarea{font:inherit;-webkit-user-select:text;user-select:text}
 .roles .btn span{font-size:34px}
 .note{color:var(--mut);font-size:13px;margin-top:16px;line-height:1.5}
 
+
+/* asistente de configuración */
+#setup{background:linear-gradient(180deg,#fff 0,#f5f5f7 260px)}
+.su-head{display:flex;flex-direction:column;align-items:center;gap:14px;padding:26px 20px 8px;flex:none}
+.su-head .logo img{height:auto;width:min(70vw,360px)}
+.su-steps{display:flex;gap:8px;align-items:center}
+.su-steps i{width:8px;height:8px;border-radius:9px;background:#d4d4da;transition:.3s}
+.su-steps i.on{width:26px;background:var(--red)}
+.su-body{flex:1;overflow-y:auto;padding:8px 20px 40px}
+.su-wrap{max-width:760px;margin:0 auto}
+.su-wrap h1{font-size:clamp(24px,4vw,32px);margin:10px 0 4px;text-align:center;letter-spacing:-.02em}
+.su-wrap .sub{color:var(--mut);text-align:center;margin:0 0 22px;font-size:16px}
+.big-opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
+.big-opt{background:#fff;border-radius:22px;padding:22px 20px;text-align:left;box-shadow:var(--sh);border:2px solid transparent;display:flex;flex-direction:column;gap:6px;transition:.15s}
+.big-opt:active{transform:scale(.98)}
+.big-opt .ic{width:54px;height:54px;border-radius:16px;display:flex;align-items:center;justify-content:center;font-size:30px;margin-bottom:6px}
+.big-opt b{font-size:18px}
+.big-opt span{color:var(--mut);font-size:14px;line-height:1.4}
+.big-opt .lock{font-size:12px;color:var(--mut);margin-top:4px}
+.table-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:12px}
+.tbtn{background:#fff;border-radius:18px;aspect-ratio:1;box-shadow:var(--sh);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:2px solid transparent}
+.tbtn b{font-size:30px}
+.tbtn small{font-size:12px;font-weight:700;color:var(--grn)}
+.tbtn.busy small{color:var(--org)}
+.su-back{display:inline-flex;align-items:center;gap:6px;color:var(--mut);font-weight:700;padding:8px 0;margin-bottom:4px}
+.su-foot{margin-top:26px;display:flex;align-items:center;justify-content:space-between;gap:14px;background:#fff;border-radius:18px;padding:14px 16px;box-shadow:var(--sh)}
+.su-foot div{font-size:14px;color:var(--mut)}
+.su-foot b{color:var(--txt);display:block;font-size:15px}
+.su-hint{text-align:center;color:var(--mut);font-size:13px;margin-top:16px;line-height:1.5}
+/* vista del dueño */
+.live{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:800;color:var(--grn);background:#e9f9ef;padding:6px 11px;border-radius:99px}
+.live i{width:8px;height:8px;border-radius:9px;background:var(--grn);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.3}}
+.o-hero{background:linear-gradient(135deg,#1c1c1e,#3a2a22);color:#fff;border-radius:22px;padding:22px;margin-bottom:14px}
+.o-hero small{opacity:.75;font-weight:600}
+.o-hero .amt{font-size:clamp(36px,7vw,52px);font-weight:900;letter-spacing:-.02em;margin:4px 0 12px}
+.o-hero .row{display:flex;gap:22px;flex-wrap:wrap}
+.o-hero .row div{font-size:13px;opacity:.85}
+.o-hero .row b{display:block;font-size:20px;opacity:1}
+.o-branches{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.o-card{background:#fff;border-radius:20px;padding:18px;box-shadow:var(--sh)}
+.o-card h3{margin:0 0 2px;font-size:18px}
+.o-card .amt{font-size:30px;font-weight:900;margin:6px 0 2px}
+.o-bar{height:8px;border-radius:9px;background:var(--panel2);overflow:hidden;margin:10px 0 12px}
+.o-bar i{display:block;height:100%;background:var(--red);border-radius:9px}
+.o-kv{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.o-kv div{background:var(--panel2);border-radius:12px;padding:10px}
+.o-kv small{color:var(--mut);font-weight:600;font-size:12px}
+.o-kv b{display:block;font-size:17px;margin-top:2px}
+
 /* bienvenida */
 #welcome{background:#111;color:#fff;padding:22px;overflow:hidden}
 #wBg{position:absolute;inset:0;background-size:cover;background-position:center}
@@ -210,19 +260,23 @@ textarea:focus{border-color:var(--red)}
 
 <!-- ============ CONFIGURACIÓN INICIAL ============ -->
 <section id="setup" class="view hide">
-  <div class="card">
+  <div class="su-head">
     <div class="logo"><img src="logo.jpg" alt="La Barbacheria"></div>
-    <h2>Sucursal</h2>
-    <div class="choices" id="branchChoices"></div>
-    <h2>Número de mesa (para tablet de mesa)</h2>
-    <div class="choices" id="tableChoices"></div>
-    <div class="roles">
-      <button class="btn" onclick="startRole('mesa')"><span>📱</span>Tablet de mesa</button>
-      <button class="btn" onclick="askPin(()=>startRole('staff'))"><span>👨‍🍳</span>Panel del restaurante</button>
-    </div>
-    <label class="note" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="demoChk" checked> Modo demo: botón flotante para cambiar entre Mesa y Restaurante en el mismo dispositivo</label>
-    <p class="note">PIN del personal (demo): <b>1234</b>. En la tablet de mesa, mantén presionado el logo 3 segundos para volver a esta pantalla.</p>
+    <div class="su-steps" id="suSteps"></div>
   </div>
+  <div class="su-body"><div class="su-wrap" id="suBody"></div></div>
+</section>
+
+<!-- ============ VISTA DEL DUEÑO ============ -->
+<section id="owner" class="view hide">
+  <div class="rainbow-bar"></div>
+  <div class="topbar" style="background:#fff">
+    <div class="logo"><img src="logo.jpg" alt="La Barbacheria"></div>
+    <div class="grow"><div class="t">Resumen del dueño</div><small id="oSub"></small></div>
+    <span class="live"><i></i> En vivo</span>
+    <button class="btn" onclick="goSetup()">⚙️</button>
+  </div>
+  <div class="staff-body" id="oBody"></div>
 </section>
 
 <!-- ============ MESA: BIENVENIDA ============ -->
@@ -281,9 +335,10 @@ const LS=_st("localStorage"),SS=_st("sessionStorage");
 /* =========================================================
    DATOS DEL DEMO (precios ilustrativos, se ajustan con el restaurante)
    ========================================================= */
-const BRANCHES = ["Sucursal Morelos (Jalapa 315)","Sucursal 2","Sucursal 3"];
+const BRANCHES = ["Sucursal Hidalgo","Sucursal Morelos","Sucursal Fuentes"];
 const TABLES = 12;
 const STAFF_PIN = "1234";
+const OWNER_PIN = "9999";
 const SALSAS = ["BBQ","Búfalo","Mango Habanero","Lemon Pepper","Parmesano Ajo","Tamarindo Chipotle","Diabla 🔥"];
 const DIPS = ["Ranch","Blue Cheese"];
 
@@ -382,31 +437,61 @@ function modal(html){$("modalRoot").innerHTML=`<div class="ov" onclick="if(event
 function closeModal(){$("modalRoot").innerHTML=""}
 
 /* ---------- navegación ---------- */
-function show(id){["setup","welcome","menu","billing","staff"].forEach(v=>$(v).classList.toggle("hide",v!==id))}
+function show(id){["setup","welcome","menu","billing","staff","owner"].forEach(v=>$(v).classList.toggle("hide",v!==id))}
 function render(){
   $("demoSwitch").classList.toggle("hide",!(L.demo&&L.role));
-  $("demoSwitch").textContent = L.role==="staff"?"🔁 Ver tablet de mesa "+L.table:"🔁 Ver panel restaurante";
+  $("demoSwitch").textContent = L.role==="mesa"?"🔁 Ver panel restaurante":"🔁 Ver tablet de mesa "+L.table;
   if(!L.role){renderSetup();return show("setup")}
   if(L.role==="staff"){renderStaff();return show("staff")}
+  if(L.role==="owner"){renderOwner();return show("owner")}
   const t=T();
   if(t.status==="libre"){renderWelcome();return show("welcome")}
   if(t.status==="cuenta"||t.status==="pagada"){renderBilling();return show("billing")}
   show("menu");renderMenu();
 }
 
-/* ---------- setup ---------- */
+/* ---------- setup (asistente por pasos) ---------- */
+const SU={step:1,role:null};
+const ROLES={
+  mesa:{ic:"📱",bg:"#fff1f0",t:"Tablet de mesa",d:"Los clientes ven el menú, ordenan y piden la cuenta."},
+  staff:{ic:"👨‍🍳",bg:"#fff6e5",t:"Panel del restaurante",d:"Cocina y meseros reciben pedidos, alertas y cobros.",lock:"🔒 PIN del personal"},
+  owner:{ic:"📊",bg:"#ecf3ff",t:"Vista del dueño",d:"Ventas y mesas de las 3 sucursales en vivo.",lock:"🔒 PIN del dueño"},
+};
+function suGo(step){SU.step=step;renderSetup()}
+function suRole(r){SU.role=r;
+  if(r==="owner")return askPin(()=>startRole("owner"),"PIN del dueño",OWNER_PIN);
+  suGo(2)}
+function suBranch(i){L.branch=i;saveL();
+  if(SU.role==="staff")return askPin(()=>startRole("staff"));
+  suGo(3)}
+function suTable(n){L.table=n;saveL();startRole("mesa")}
 function renderSetup(){
-  $("branchChoices").innerHTML=BRANCHES.map((b,i)=>`<button class="choice ${L.branch===i?"on":""}" onclick="L.branch=${i};saveL();renderSetup()">${b}</button>`).join("");
-  $("tableChoices").innerHTML=Array.from({length:TABLES},(_,i)=>`<button class="choice ${L.table===i+1?"on":""}" onclick="L.table=${i+1};saveL();renderSetup()">${i+1}</button>`).join("");
-  $("demoChk").checked=L.demo;
+  const total=SU.role==="mesa"?3:SU.role==="staff"?2:1;
+  $("suSteps").innerHTML=Array.from({length:Math.max(total,SU.step)},(_,i)=>`<i class="${i<SU.step?"on":""}"></i>`).join("");
+  const back=`<button class="su-back" onclick="suGo(${SU.step-1})">← Regresar</button>`;
+  let h="";
+  if(SU.step===1){
+    h=`<h1>¡Bienvenido! 👋</h1><p class="sub">¿Cómo vas a usar este dispositivo?</p>
+    <div class="big-opts">${Object.entries(ROLES).map(([k,r])=>`<button class="big-opt" onclick="suRole('${k}')"><div class="ic" style="background:${r.bg}">${r.ic}</div><b>${r.t}</b><span>${r.d}</span>${r.lock?`<div class="lock">${r.lock}</div>`:""}</button>`).join("")}</div>
+    <div class="su-foot"><div><b>Modo demo</b>Botón flotante para cambiar entre mesa y restaurante en el mismo dispositivo</div><button class="switch ${L.demo?"on":""}" onclick="L.demo=!L.demo;saveL();renderSetup()"></button></div>
+    <p class="su-hint">PIN de demo: personal <b>1234</b> · dueño <b>9999</b><br>En la tablet de mesa, mantén presionado el logo 3 segundos para volver aquí.</p>`;
+  }else if(SU.step===2){
+    h=back+`<h1>¿En qué sucursal está?</h1><p class="sub">${ROLES[SU.role].t}</p>
+    <div class="big-opts">${BRANCHES.map((b,i)=>{const busy=Object.values(S.branches[i]).filter(t=>t.status!=="libre").length;return `<button class="big-opt" onclick="suBranch(${i})"><div class="ic" style="background:#fff1f0">📍</div><b>${b}</b><span>Reynosa, Tamaulipas · ${busy} de ${TABLES} mesas ocupadas</span></button>`}).join("")}</div>`;
+  }else{
+    h=back+`<h1>¿Qué número de mesa es?</h1><p class="sub">${BRANCHES[L.branch]}</p>
+    <div class="table-grid">${Array.from({length:TABLES},(_,i)=>{const t=S.branches[L.branch][i+1];const busy=t.status!=="libre";return `<button class="tbtn ${busy?"busy":""}" onclick="suTable(${i+1})"><b>${i+1}</b><small>${busy?"En uso":"Libre"}</small></button>`}).join("")}</div>`;
+  }
+  $("suBody").innerHTML=h;
 }
-function startRole(r){L.role=r;L.demo=$("demoChk").checked;saveL();tryFullscreen();render()}
-function goSetup(){askPin(()=>{L.role=null;saveL();render()})}
-function demoToggle(){L.role=L.role==="staff"?"mesa":"staff";saveL();closeModal();render()}
+function startRole(r){L.role=r;saveL();SU.step=1;SU.role=null;tryFullscreen();render()}
+function goSetup(){askPin(()=>{L.role=null;saveL();SU.step=1;render()},"PIN para salir",L.role==="owner"?OWNER_PIN:STAFF_PIN)}
+function demoToggle(){L.role=L.role==="mesa"?"staff":"mesa";saveL();closeModal();render()}
 function tryFullscreen(){try{const d=document.documentElement;const r=(d.requestFullscreen||d.webkitRequestFullscreen||function(){}).call(d);r&&r.catch&&r.catch(()=>{})}catch(e){}}
 
 /* PIN del personal */
-function askPin(ok,title){
+function askPin(ok,title,pin){
+  pin=pin||STAFF_PIN;
   let v="";
   const draw=()=>{const el=document.querySelector("#pinBox");if(!el)return;el.querySelector(".code-dots").innerHTML=[0,1,2,3].map(i=>`<i class="${i<v.length?"on":""}"></i>`).join("")};
   modal(`<div class="modal" id="pinBox"><div class="mh"><h3>${title||"PIN del personal"}</h3><button class="x" onclick="closeModal()">✕</button></div>
@@ -416,7 +501,7 @@ function askPin(ok,title){
     const k=b.dataset.k;
     if(k==="⌫")v=v.slice(0,-1);else if(k==="✓"){}else if(v.length<4)v+=k;
     draw();
-    if(v.length===4){ if(v===STAFF_PIN){closeModal();ok()} else {const m=$("pinBox");m.classList.add("shake");setTimeout(()=>{m.classList.remove("shake");v="";draw()},400)} }
+    if(v.length===4){ if(v===pin){closeModal();ok()} else {const m=$("pinBox");m.classList.add("shake");setTimeout(()=>{m.classList.remove("shake");v="";draw()},400)} }
   });
 }
 /* mantener presionado el logo 3 s = salir (requiere PIN) */
@@ -544,16 +629,18 @@ function openAccount(){
       ${o.items.map(i=>`<div class="line"><div class="grow">${i.qty}× ${i.name}${i.opts.length?`<small>${esc(i.opts.join(" · "))}</small>`:""}</div><span class="money">${fmt(lineTotal(i))}</span></div>`).join("")}`).join("")
       :`<p class="center" style="color:var(--mut)">Aún no has enviado pedidos.</p>`}
     ${L.cart.length?`<p style="color:var(--yel)">Tienes ${L.cart.length} producto(s) en el carrito sin enviar.</p>`:""}
-    <div class="opt-h">Propina <small>sugerida</small></div>
-    <div class="tips">${[0,10,15,20].map(p=>`<button class="choice ${t.tipPct===p?"on":""}" onclick="setTip(${p})">${p}%</button>`).join("")}<button class="choice ${[0,10,15,20].includes(t.tipPct)?"":"on"}" onclick="customTip()">Otra</button></div>
+    ${t.tipLocked?`<div class="opt-h">Propina <small>fijada al pedir la cuenta</small></div>`:`<div class="opt-h">Propina <small>sugerida</small></div>
+    <div class="tips">${[0,10,15,20].map(p=>`<button class="choice ${t.tipPct===p?"on":""}" onclick="setTip(${p})">${p}%</button>`).join("")}<button class="choice ${[0,10,15,20].includes(t.tipPct)?"":"on"}" onclick="customTip()">Otra</button></div>`}
     <div class="tot"><span>Subtotal</span><span class="money">${fmt(tt.sub)}</span></div>
     <div class="tot"><span>Propina (${t.tipPct}%)</span><span class="money">${fmt(tt.tip)}</span></div>
     <div class="tot big"><span>Total</span><span class="money">${fmt(tt.total)}</span></div>
     <p class="note">Precios en MXN con IVA incluido.</p>
   </div>
-  <div class="mf"><button class="btn" onclick="closeModal()">Seguir pidiendo</button><button class="btn pri big" style="flex:1" ${t.orders.length?"":"disabled"} onclick="requestBill()">Pedir la cuenta</button></div></div>`);
+  <div class="mf">${canBill(t)?`<button class="btn" onclick="closeModal()">Seguir pidiendo</button><button class="btn pri big" style="flex:1" onclick="requestBill()">Pedir la cuenta</button>`
+    :`<div style="flex:1;color:var(--mut);font-size:14px;line-height:1.4">${t.orders.length?"🍽️ Podrás pedir la cuenta cuando te entreguen todo tu pedido.":"Aún no hay pedidos en tu cuenta."}</div><button class="btn pri" onclick="closeModal()">Seguir pidiendo</button>`}</div></div>`);
 }
-function setTip(p){T().tipPct=p;save();openAccount()}
+const canBill=t=>t.orders.length>0&&t.orders.every(o=>o.status==="entregado");
+function setTip(p){const t=T();if(t.tipLocked)return;t.tipPct=p;save();openAccount()}
 function customTip(){
   let v="";
   const draw=()=>{const e=$("tipVal");if(e)e.textContent=(v||"0")+"%"};
@@ -561,26 +648,27 @@ function customTip(){
   <div class="mb center"><div class="closecode" id="tipVal" style="font-size:54px;letter-spacing:0">0%</div><div class="keypad">${[1,2,3,4,5,6,7,8,9,"⌫",0,"✓"].map(k=>`<button data-k="${k}">${k}</button>`).join("")}</div></div></div>`);
   document.querySelectorAll("#tipBox .keypad button").forEach(b=>b.onclick=()=>{
     const k=b.dataset.k;
-    if(k==="⌫")v=v.slice(0,-1);else if(k==="✓"){const n=Math.min(100,parseInt(v||"0"));T().tipPct=n;closeModal();save();return}else if(v.length<3)v+=k;
+    if(k==="⌫")v=v.slice(0,-1);else if(k==="✓"){const n=Math.min(100,parseInt(v||"0"));if(!T().tipLocked)T().tipPct=n;save();openAccount();return}else if(v.length<3)v+=k;
     draw();
   });
 }
 function ask(msg,yes){modal(`<div class="modal"><div class="mb center" style="padding:26px 20px 8px"><div class="big-em">❓</div><h3 style="margin:0 0 6px">${msg}</h3></div><div class="mf"><button class="btn" style="flex:1" onclick="closeModal()">Cancelar</button><button class="btn pri" style="flex:1" onclick="closeModal();(${yes})()">Sí, continuar</button></div></div>`)}
 function requestBill(force){
   const t=T();
+  if(!canBill(t)){closeModal();return toast("Podrás pedir la cuenta cuando te entreguen tu pedido")}
   if(!force&&!allItems(t).some(i=>i.cat==="postres")&&!S._noDessertUpsell){
     return upsell("🍫","¿Un postre antes de irte?","Agrégalo y llega a tu mesa en minutos.",["s1","s2","s3","s4"],"billAfterUpsell()");
   }
   modal(`<div class="modal"><div class="mh"><h3>¿Cómo vas a pagar?</h3><button class="x" onclick="closeModal()">✕</button></div>
-  <div class="mb"><div class="choices" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+  <div class="mb"><div style="background:var(--panel2);border-radius:14px;padding:12px 14px;margin-bottom:14px;font-size:15px">Total <b>${fmt(totals(t).total)}</b> · propina ${t.tipPct}%<br><small style="color:var(--mut)">Al pedir la cuenta la propina ya no se puede cambiar.</small></div><div class="choices" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
     ${[["💵","Efectivo"],["💳","Tarjeta"],["🔀","Mixto"],["👥","Dividir cuenta"]].map(([e,m])=>`<button class="choice center" style="padding:22px" onclick="confirmBill('${m}')"><div style="font-size:40px">${e}</div>${m}</button>`).join("")}
   </div></div></div>`);
 }
 function billAfterUpsell(){
-  if(L.cart.length){sendOrder(true);return toast("✅ Postre enviado a cocina. Pide la cuenta cuando gustes.")}
+  if(L.cart.length){sendOrder(true);return toast("✅ Postre enviado a cocina. Podrás pedir la cuenta cuando llegue a tu mesa.")}
   closeModal();requestBill(true);
 }
-function confirmBill(m){const t=T();t.method=m;t.status="cuenta";t.billAt=now();closeModal();save()}
+function confirmBill(m){const t=T();t.method=m;t.status="cuenta";t.tipLocked=true;t.billAt=now();closeModal();save()}
 
 function renderBilling(){
   const t=T();const tt=totals(t);
@@ -594,7 +682,6 @@ function renderBilling(){
       <div class="tot"><span>Subtotal</span><span class="money">${fmt(tt.sub)}</span></div>
       <div class="tot"><span>Propina (${t.tipPct}%)</span><span class="money">${fmt(tt.tip)}</span></div>
       <div class="tot big"><span>Total a pagar</span><span class="money">${fmt(tt.total)}</span></div>
-      ${paid?"":`<div class="opt-h" style="margin-top:14px">¿Ajustar propina?</div><div class="tips">${[0,10,15,20].map(p=>`<button class="choice ${t.tipPct===p?"on":""}" onclick="T().tipPct=${p};save()">${p}%</button>`).join("")}<button class="choice" onclick="customTip()">Otra</button></div>`}
     </div>
     ${paid?"":`<button class="btn" onclick="backToMenu()">← Olvidé pedir algo</button>`}
     <div style="margin-top:22px;border-top:1px solid var(--line);padding-top:16px">
@@ -682,6 +769,26 @@ function renderStaff(){
       <div class="stat"><small>Mesas abiertas</small><b>${open.length} · ${fmt(openTot)}</b></div></div>
       <button class="btn" onclick="ask('¿Borrar todos los datos del demo?',()=>{LS.removeItem(KEY);S=load();save()})">🗑️ Reiniciar datos del demo</button>`;
   }
+}
+function renderOwner(){
+  $("oSub").textContent=new Date().toLocaleDateString("es-MX",{weekday:"long",day:"numeric",month:"long"});
+  const rows=BRANCHES.map((b,i)=>{
+    const s=S.sales[i],tabs=Object.values(S.branches[i]);
+    const open=tabs.filter(t=>t.status!=="libre");
+    const openSub=open.reduce((a,t)=>a+totals(t).sub,0);
+    const kitchen=tabs.reduce((a,t)=>a+t.orders.filter(o=>o.status==="nuevo"||o.status==="preparando").length,0);
+    return {b,s,open:open.length,openSub,kitchen,bill:tabs.filter(t=>t.status==="cuenta").length};
+  });
+  const tot=rows.reduce((a,r)=>a+r.s.total,0),tips=rows.reduce((a,r)=>a+r.s.tips,0),tk=rows.reduce((a,r)=>a+r.s.tickets,0),openAll=rows.reduce((a,r)=>a+r.openSub,0);
+  const max=Math.max(1,...rows.map(r=>r.s.total+r.openSub));
+  $("oBody").innerHTML=`<div class="o-hero"><small>Recaudado hoy · 3 sucursales</small><div class="amt money">${fmt(tot)}</div>
+    <div class="row"><div>En mesas abiertas<b class="money">${fmt(openAll)}</b></div><div>Propinas<b class="money">${fmt(tips)}</b></div><div>Cuentas cerradas<b>${tk}</b></div><div>Ticket promedio<b class="money">${fmt(tk?Math.round(tot/tk):0)}</b></div></div></div>
+    <div class="o-branches">${rows.map(r=>`<div class="o-card"><h3>📍 ${r.b}</h3><small style="color:var(--mut)">Recaudado hoy</small><div class="amt money">${fmt(r.s.total)}</div>
+      <div class="o-bar"><i style="width:${Math.round((r.s.total+r.openSub)/max*100)}%"></i></div>
+      <div class="o-kv"><div><small>Mesas ocupadas</small><b>${r.open} / ${TABLES}</b></div><div><small>En curso</small><b class="money">${fmt(r.openSub)}</b></div>
+      <div><small>Pedidos en cocina</small><b>${r.kitchen}</b></div><div><small>Piden la cuenta</small><b>${r.bill}</b></div>
+      <div><small>Cuentas cerradas</small><b>${r.s.tickets}</b></div><div><small>Propinas</small><b class="money">${fmt(r.s.tips)}</b></div></div></div>`).join("")}</div>
+    <p class="note center">En el demo, las cifras se actualizan con la actividad de este dispositivo. Con el servidor en tiempo real, el dueño las verá desde su celular al instante.</p>`;
 }
 function advance(n,oid,st){const o=S.branches[L.branch][n].orders.find(x=>x.id===oid);o.status=st;save()}
 function attendCall(n,cid){const t=S.branches[L.branch][n];t.calls=t.calls.filter(c=>c.id!==cid);save()}
