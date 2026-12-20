@@ -7,12 +7,14 @@ insert into auth.users values ('00000000-0000-0000-0000-00000000000a'),  -- tabl
   ('00000000-0000-0000-0000-00000000000c'),  -- cajero Hidalgo
   ('00000000-0000-0000-0000-00000000000d'),  -- dueño
   ('00000000-0000-0000-0000-00000000000e'),  -- atacante
-  ('00000000-0000-0000-0000-00000000000f')   -- mesero Morelos
+  ('00000000-0000-0000-0000-00000000000f'),  -- mesero Morelos
+  ('00000000-0000-0000-0000-000000000010'),  -- segunda tablet
+  ('00000000-0000-0000-0000-000000000011')   -- gerente
 on conflict do nothing;
 -- PIN de PRUEBA (solo en este Postgres local)
 select private.admin_set_pin(0::smallint,'mesero','1111'), private.admin_set_pin(0::smallint,'cajero','2222'),
        private.admin_set_pin(0::smallint,'gerente','3333'), private.admin_set_pin(null,'dueno','9090'),
-       private.admin_set_pin(1::smallint,'mesero','5555');
+       private.admin_set_pin(1::smallint,'mesero','5555'), private.admin_set_pin(1::smallint,'gerente','4444');
 
 create or replace function pg_temp.as_dev(u text) returns void language sql as
   $$ select set_config('test.uid', '00000000-0000-0000-0000-0000000000' || u, false) $$;
@@ -121,6 +123,41 @@ select pg_temp.fails($q$update public.tables set status = 'libre'$q$, 'no se pue
 select pg_temp.fails($q$select * from public.role_pins$q$, 'nadie lee los PIN');
 select pg_temp.fails($q$select * from public.pin_attempts$q$, 'nadie lee los intentos de PIN');
 select pg_temp.fails($q$select private.admin_set_pin(0::smallint,'gerente','1')$q$, 'admin_set_pin no es accesible por la API');
+
+-- 10. Una tablet por mesa, menú secreto y correcciones
+select pg_temp.as_dev('10');
+select pg_temp.ok(public.pair_table(0::smallint,5::smallint,'3333')->>'error' = 'mesa_vinculada', 'no se vincula una segunda tablet a la misma mesa');
+select pg_temp.ok(public.linked_tables(0::smallint) = '{5}', 'se sabe qué mesas ya tienen tablet');
+select pg_temp.ok((public.pair_table(0::smallint,5::smallint,'3333',true)->>'ok')::boolean, 'el gerente puede reemplazar la tablet de una mesa');
+select pg_temp.as_dev('0a');
+select pg_temp.ok(public.get_state()->'session' = 'null'::jsonb, 'la tablet reemplazada queda desvinculada');
+select pg_temp.ok((public.pair_table(0::smallint,6::smallint,'3333')->>'ok')::boolean, 'tablet vinculada a mesa 6');
+select pg_temp.ok((public.check_manager_pin('3333')->>'ok')::boolean, 'menú secreto: PIN de gerente correcto');
+select pg_temp.ok((public.check_manager_pin('1111')->>'ok')::boolean = false, 'menú secreto: PIN de mesero no sirve');
+select public.place_order(gen_random_uuid(), '[{"pid":"b1","qty":1}]');
+select pg_temp.ok(public.pair_table(0::smallint,5::smallint,'3333',false,true)->>'error' = 'mesa_vinculada', 'no se mueve a una mesa con otra tablet');
+select pg_temp.ok((public.pair_table(0::smallint,7::smallint,'3333',false,true)->>'ok')::boolean, 'cambiar de mesa moviendo la cuenta abierta');
+select pg_temp.ok((select o.table_no from public.orders o join public.tables t on t.visit_id = o.visit_id) = 7, 'los pedidos pasaron a la mesa 7');
+select pg_temp.ok((public.get_state()#>>'{tables,0,status}') = 'ocupada', 'la tablet ve su cuenta en la mesa nueva');
+select pg_temp.ok(public.pair_table(1::smallint,3::smallint,'4444',false,true)->>'error' = 'requiere_dueno', 'mover cuenta a otra sucursal requiere PIN del dueño');
+select pg_temp.ok((public.pair_table(1::smallint,3::smallint,'9090',false,true)->>'ok')::boolean, 'con PIN del dueño sí se mueve a otra sucursal');
+select pg_temp.as_dev('11');
+select pg_temp.ok((public.login_pin(1::smallint,'gerente','4444')->>'ok')::boolean, 'gerente Morelos entra');
+select pg_temp.ok(jsonb_array_length(public.visits_today(1::smallint)) = 1, 'gerente ve las cuentas del día');
+select (public.visits_today(1::smallint)->0->>'id') as v_abierta \gset
+select pg_temp.ok((public.correct_visit(:'v_abierta'::uuid,1::smallint,4::smallint)->>'ok')::boolean, 'gerente mueve una cuenta abierta a otra mesa');
+select pg_temp.ok(public.correct_visit(:'v_abierta'::uuid,0::smallint,9::smallint)->>'error' = 'requiere_dueno', 'a otra sucursal pide PIN del dueño');
+select pg_temp.ok((public.correct_visit(:'v_abierta'::uuid,0::smallint,9::smallint,'9090')->>'ok')::boolean, 'con PIN del dueño corrige la sucursal');
+select pg_temp.ok((public.login_pin(0::smallint,'gerente','3333')->>'ok')::boolean, 'gerente Hidalgo entra');
+select (select x->>'id' from jsonb_array_elements(public.visits_today(0::smallint)) x where x->>'closed_at' is not null limit 1) as v_cerrada \gset
+select public.correct_visit(:'v_cerrada'::uuid,0::smallint,8::smallint);
+select pg_temp.ok((select table_no from public.visits where id = :'v_cerrada') = 8, 'corrige la mesa de una cuenta ya cerrada');
+select pg_temp.ok((public.get_state()->'sales'->'0'->>'total')::numeric = 2*189+39, 'la venta del día no cambia al corregir');
+select pg_temp.as_dev('0b');
+select pg_temp.fails(format('select public.correct_visit(%L,0::smallint,2::smallint)', :'v_cerrada'), 'mesero no puede corregir cuentas');
+select pg_temp.ok((select count(*) from public.audit_log where action in ('mover_cuenta','reemplazar_tablet')) = 0, 'mesero no ve el registro');
+reset role;
+select pg_temp.ok((select count(*) from public.audit_log where action = 'mover_cuenta') = 5, 'cada movimiento quedó registrado');
 
 reset role;
 do $$ begin raise notice 'TODAS LAS PRUEBAS PASARON'; end $$;

@@ -433,7 +433,7 @@ function load(){
 }
 let S = load();
 function save(){if(srv()){render();return} LS.setItem(KEY,JSON.stringify(S)); bc&&bc.postMessage("u"); render();}
-function sync(){if(srv())return;const before=JSON.stringify(S);S=load(); if(JSON.stringify(S)!==before){onRemoteChange(); render();}}
+function sync(){if(srv())return;const before=JSON.stringify(S),prev=orderSnap();S=load(); if(JSON.stringify(S)!==before){onRemoteChange(); render(); notifyMesa(prev); refreshLive();}}
 window.addEventListener("storage",e=>{if(e.key===KEY)sync()});
 bc&&(bc.onmessage=sync);
 
@@ -457,7 +457,8 @@ const ERR={sin_sesion:"La sesión terminó. Entra de nuevo con tu PIN.",sin_perm
   pedidos_pendientes:"Aún hay pedidos sin entregar.",producto_agotado:"Un producto se agotó.",producto_invalido:"Un producto ya no está disponible.",mesa_en_cobro:"La mesa ya pidió la cuenta.",
   propina_fija:"La propina ya quedó fija.",sin_pedidos:"La mesa no tiene pedidos.",estado_invalido:"La mesa cambió de estado. Intenta de nuevo.",mesa_pagada:"La mesa ya está pagada.",
   pedido_cancelado:"El pedido fue cancelado.",bloqueado:"Demasiados intentos. Espera 10 minutos.",pin:"PIN incorrecto.",codigo:"Código incorrecto.",no_pagada:"El pago aún no se confirma en el panel del restaurante.",
-  mesa_invalida:"Mesa no válida.",sucursal_invalida:"Sucursal no válida."};
+  mesa_invalida:"Mesa no válida.",sucursal_invalida:"Sucursal no válida.",mesa_vinculada:"Esa mesa ya tiene una tablet vinculada.",
+  requiere_dueno:"Para mover una cuenta a otra sucursal se necesita el PIN del dueño.",destino_ocupado:"La mesa elegida tiene una cuenta abierta.",visita_inexistente:"La cuenta ya no existe."};
 const isNet=e=>!(e&&e.code)&&/fetch|network|load failed|timeout|conexi/i.test(String(e&&(e.message||e)));
 function errText(e){const m=String(e&&(e.message||e.error||e)||"");const k=Object.keys(ERR).find(k=>m.includes(k));if(k)return ERR[k];
   if(isNet(e))return "Sin conexión con el servidor. Revisa el internet.";return "Error del servidor: "+m.slice(0,80)}
@@ -481,7 +482,7 @@ function srvApply(st){
   const ensure=i=>{if(!s.branches[i]){s.branches[i]={};for(let t=1;t<=TABLES;t++)s.branches[i][t]=blankTable();s.sales[i]={total:0,tickets:0,tips:0,desserts:0}}return s.branches[i]};
   BRANCHES.forEach((_,i)=>ensure(i));ensure(L.branch);
   (st.tables||[]).forEach(x=>{const b=ensure(x.branch);
-    b[x.table]={status:x.status,openedAt:msOf(x.opened_at),tipPct:x.tip_pct??10,tipLocked:!!x.tip_locked,method:x.method,billAt:msOf(x.bill_at),paidAt:msOf(x.paid_at),closeCode:x.close_code||null,paidTotal:0,
+    b[x.table]={visitId:x.visit_id,status:x.status,openedAt:msOf(x.opened_at),tipPct:x.tip_pct??10,tipLocked:!!x.tip_locked,method:x.method,billAt:msOf(x.bill_at),paidAt:msOf(x.paid_at),closeCode:x.close_code||null,paidTotal:0,
       orders:(x.orders||[]).filter(o=>o.status!=="cancelado").map(o=>({id:o.id,time:msOf(o.time),status:o.status,
         items:(o.items||[]).map(i=>({pid:i.pid,name:i.name,cat:i.cat,price:+i.price,extra:+i.extra,qty:i.qty,opts:i.opts||[],note:i.note||""}))})),
       calls:(x.calls||[]).map(c=>({id:c.id,time:msOf(c.time),reason:c.reason}))}});
@@ -507,8 +508,9 @@ async function srvRefresh(){
   try{
     await flushOutbox();
     const st=await rpc("get_state");
+    const prev=orderSnap();
     if(srvSession(st.session)){srvApply(st);srvSubscribe();onRemoteChange()}
-    setNet(true);render();
+    setNet(true);render();notifyMesa(prev);refreshLive();
   }catch(e){setNet(false)}
   finally{rfBusy=false;if(rfAgain){rfAgain=false;queueRefresh()}}
 }
@@ -538,9 +540,13 @@ async function srvCheckPin(role,v){
   try{const r=await rpc("login_pin",{p_branch:role==="dueno"?null:L.branch,p_role:role,p_pin:v});
     return r&&r.ok?true:(ERR[r&&r.error]||"PIN incorrecto")}catch(e){return errText(e)}
 }
-async function srvPair(n,v){
-  try{const r=await rpc("pair_table",{p_branch:L.branch,p_table:n,p_pin:v});
-    return r&&r.ok?true:(ERR[r&&r.error]||"PIN incorrecto")}catch(e){return errText(e)}
+/* vincula esta tablet; si ya tenía una cuenta abierta en otra mesa, la cuenta se mueve con ella */
+async function srvPairTry(n,v,force){
+  try{const r=await rpc("pair_table",{p_branch:L.branch,p_table:n,p_pin:v,p_force:!!force,p_move:true});
+    if(r&&r.ok)return true;if(r&&r.error==="mesa_vinculada")return "vinculada";return ERR[r&&r.error]||ERR.pin}catch(e){return errText(e)}
+}
+async function srvCheckManager(v){
+  try{const r=await rpc("check_manager_pin",{p_pin:v});if(r&&r.ok){SM.pin=v;return true}return ERR[r&&r.error]||ERR.pin}catch(e){return errText(e)}
 }
 async function srvExit(){try{await rpc("logout")}catch(e){}srvUnsubscribe();SRV.role=null;L.role=null;saveL();SU.step=1;srvApply({});render()}
 function setMode(on){
@@ -559,8 +565,13 @@ const hhmm = t=>new Date(t).toLocaleTimeString("es-MX",{hour:"2-digit",minute:"2
 const mins = t=>Math.max(0,Math.round((now()-t)/60000));
 
 function toast(msg,color){const d=document.createElement("div");d.className="toast";d.textContent=msg;if(color)d.style.background=color;document.body.appendChild(d);setTimeout(()=>d.remove(),2600)}
-function modal(html){$("modalRoot").innerHTML=`<div class="ov" onclick="if(event.target===this)closeModal()">${html}</div>`}
-function closeModal(){$("modalRoot").innerHTML=""}
+let liveModal=null; /* modal que se vuelve a dibujar cuando llega un cambio (cuenta de la mesa, detalle de mesa) */
+function modal(html){liveModal=null;$("modalRoot").innerHTML=`<div class="ov" onclick="if(event.target===this)closeModal()">${html}</div>`}
+function closeModal(){liveModal=null;$("modalRoot").innerHTML=""}
+function refreshLive(){if(!liveModal||!$("modalRoot").innerHTML)return;const f=liveModal,mb=document.querySelector("#modalRoot .mb"),st=mb?mb.scrollTop:0;f();const m2=document.querySelector("#modalRoot .mb");if(m2)m2.scrollTop=st}
+/* la tablet avisa cuando un pedido queda listo */
+function orderSnap(){return L.role==="mesa"&&S.branches[L.branch]&&T()?Object.fromEntries(T().orders.map(o=>[o.id,o.status])):null}
+function notifyMesa(prev){if(!prev||L.role!=="mesa")return;if(T().orders.some(o=>o.status==="listo"&&prev[o.id]&&prev[o.id]!=="listo")){toast("🍽️ ¡Tu pedido está listo! Va en camino a tu mesa.","#2fa84f");beep()}}
 
 /* ---------- navegación ---------- */
 function show(id){["setup","welcome","menu","billing","staff","owner"].forEach(v=>$(v).classList.toggle("hide",v!==id))}
@@ -568,7 +579,7 @@ function render(){
   $("demoSwitch").classList.toggle("hide",!(L.demo&&L.role&&!srv()));
   $("net").classList.toggle("hide",!srv()||!L.role);
   $("demoSwitch").textContent = L.role==="mesa"?"🔁 Ver panel restaurante":"🔁 Ver tablet de mesa "+L.table;
-  if(!L.role){renderSetup();return show("setup")}
+  if(!L.role||SU.relink){renderSetup();return show("setup")}
   if(L.role==="staff"){renderStaff();return show("staff")}
   if(L.role==="owner"){renderOwner();return show("owner")}
   const t=T();
@@ -578,13 +589,14 @@ function render(){
 }
 
 /* ---------- setup (asistente por pasos) ---------- */
-const SU={step:1,role:null};
+const SU={step:1,role:null,relink:false};
+const SM={pin:null}; /* PIN del gerente ya verificado en el menú secreto (solo en memoria) */
 const ROLES={
   mesa:{ic:"📱",bg:"#fff1f0",t:"Tablet de mesa",d:"Los clientes ven el menú, ordenan y piden la cuenta."},
   staff:{ic:"👨‍🍳",bg:"#fff6e5",t:"Panel del restaurante",d:"Cocina y meseros reciben pedidos, alertas y cobros.",lock:"🔒 PIN del personal"},
   owner:{ic:"📊",bg:"#ecf3ff",t:"Vista del dueño",d:"Ventas y mesas de las 3 sucursales en vivo.",lock:"🔒 PIN del dueño"},
 };
-function suGo(step){SU.step=step;renderSetup()}
+function suGo(step){if(SU.relink&&step<2){SU.relink=false;SU.step=1;SM.pin=null;if(SU.prev){L.branch=SU.prev.b;L.table=SU.prev.t;saveL()}return render()}SU.step=step;renderSetup()}
 function suRole(r){SU.role=r;
   if(r==="owner")return askPin(()=>startRole("owner"),"PIN del dueño",srv()?v=>srvCheckPin("dueno",v):OWNER_PIN);
   suGo(2)}
@@ -592,9 +604,21 @@ function suBranch(i){L.branch=i;saveL();
   if(SU.role==="staff")return srv()?suGo(3):askPin(()=>startRole("staff"));
   suGo(3)}
 function suStaff(r){askPin(()=>startRole("staff"),"PIN de "+ROLE_NAME[r].toLowerCase(),v=>srvCheckPin(r,v))}
-function suTable(n){L.table=n;saveL();
-  if(srv())return askPin(()=>startRole("mesa"),`PIN del gerente para vincular la mesa ${n}`,v=>srvPair(n,v));
-  startRole("mesa")}
+function suTable(n){
+  if(srv())return suTableSrv(n);
+  L.table=n;saveL();SU.relink=false;startRole("mesa")}
+const PEND={};
+function pairDone(){SM.pin=null;SU.relink=false;startRole("mesa")}
+function askReplace(n,v){PEND.n=n;PEND.v=v;ask(`La mesa ${n} ya tiene una tablet vinculada. ¿Reemplazarla? La otra tablet quedará desvinculada.`,()=>pairForce())}
+async function pairForce(){const r=await srvPairTry(PEND.n,PEND.v,true);if(r===true)pairDone();else toast(r,"#e5322d")}
+async function suTableSrv(n){
+  if(SM.pin){ /* viene del menú del gerente: no vuelve a pedir el PIN si sirve para esta sucursal */
+    const r=await srvPairTry(n,SM.pin);
+    if(r===true)return pairDone();if(r==="vinculada")return askReplace(n,SM.pin);if(r!==ERR.pin)return toast(r,"#e5322d");
+  }
+  askPin(()=>PEND.replace?askReplace(n,PEND.v):pairDone(),`PIN del gerente para vincular la mesa ${n}`,async v=>{
+    const r=await srvPairTry(n,v);PEND.replace=r==="vinculada";PEND.v=v;return r==="vinculada"?true:r});
+}
 function renderSetup(){
   const total=SU.role==="mesa"?3:SU.role==="staff"?(srv()?3:2):1;
   $("suSteps").innerHTML=Array.from({length:Math.max(total,SU.step)},(_,i)=>`<i class="${i<SU.step?"on":""}"></i>`).join("");
@@ -605,7 +629,7 @@ function renderSetup(){
     <div class="seg"><button class="${srv()?"":"on"}" onclick="setMode(false)">🧪 Demo en este dispositivo</button><button class="${srv()?"on":""}" onclick="setMode(true)">🌐 Restaurante (servidor)</button></div>
     <div class="big-opts">${Object.entries(ROLES).map(([k,r])=>`<button class="big-opt" onclick="suRole('${k}')"><div class="ic" style="background:${r.bg}">${r.ic}</div><b>${r.t}</b><span>${r.d}</span>${r.lock?`<div class="lock">${r.lock}</div>`:""}</button>`).join("")}</div>
     ${srv()?`<p class="su-hint">Conectado al servidor: tablets, panel y dueño se ven en tiempo real.<br>Para vincular una tablet de mesa se pide el PIN del gerente.</p>`:`<div class="su-foot"><div><b>Modo demo</b>Botón flotante para cambiar entre mesa y restaurante en el mismo dispositivo</div><button class="switch ${L.demo?"on":""}" onclick="L.demo=!L.demo;saveL();renderSetup()"></button></div>
-    <p class="su-hint">PIN de demo: personal <b>1234</b> · dueño <b>9999</b><br>En la tablet de mesa, mantén presionado el logo 3 segundos para volver aquí.</p>`}`;
+    <p class="su-hint">PIN de demo: personal <b>1234</b> · dueño <b>9999</b><br>En la tablet de mesa, mantén presionado el logo 5 segundos para abrir el menú del gerente.</p>`}`;
   }else if(SU.step===2){
     h=back+`<h1>¿En qué sucursal está?</h1><p class="sub">${ROLES[SU.role].t}</p>
     <div class="big-opts">${BRANCHES.map((b,i)=>{const busy=Object.values(S.branches[i]).filter(t=>t.status!=="libre").length;return `<button class="big-opt" onclick="suBranch(${i})"><div class="ic" style="background:#fff1f0">📍</div><b>${b}</b><span>Reynosa, Tamaulipas${srv()?"":` · ${busy} de ${TABLES} mesas ocupadas`}</span></button>`}).join("")}</div>`;
@@ -613,15 +637,29 @@ function renderSetup(){
     h=back+`<h1>¿Quién eres?</h1><p class="sub">${BRANCHES[L.branch]}</p>
     <div class="big-opts">${[["mesero","🧑‍🍳","Pedidos, cocina, llamados y agotados."],["cajero","💰","Lo del mesero, más cobro y ventas del día."],["gerente","🔑","Todo lo de la sucursal y cancelaciones."]].map(([r,ic,d])=>`<button class="big-opt" onclick="suStaff('${r}')"><div class="ic" style="background:#fff6e5">${ic}</div><b>${ROLE_NAME[r]}</b><span>${d}</span><div class="lock">🔒 PIN de ${ROLE_NAME[r].toLowerCase()}</div></button>`).join("")}</div>`;
   }else{
-    h=back+`<h1>¿Qué número de mesa es?</h1><p class="sub">${BRANCHES[L.branch]}</p>
-    <div class="table-grid">${Array.from({length:TABLES},(_,i)=>{const t=S.branches[L.branch][i+1];const busy=!srv()&&t.status!=="libre";return `<button class="tbtn ${busy?"busy":""}" onclick="suTable(${i+1})"><b>${i+1}</b><small>${srv()?"Vincular":busy?"En uso":"Libre"}</small></button>`}).join("")}</div>`;
+    h=back+`<h1>${SU.relink?"¿A qué mesa cambia esta tablet?":"¿Qué número de mesa es?"}</h1><p class="sub">${BRANCHES[L.branch]}${SU.relink&&srv()?" · si hay una cuenta abierta, se mueve con la tablet":""}</p>
+    <div class="table-grid">${Array.from({length:TABLES},(_,i)=>{const t=S.branches[L.branch][i+1];const busy=!srv()&&t.status!=="libre";const mine=SU.relink&&i+1===L.table;return `<button class="tbtn ${busy||mine?"busy":""}" data-n="${i+1}" onclick="suTable(${i+1})"><b>${i+1}</b><small>${mine?"Esta tablet":srv()?"Vincular":busy?"En uso":"Libre"}</small></button>`}).join("")}</div>`;
   }
   $("suBody").innerHTML=h;
+  if(srv()&&SU.step===3&&SU.role==="mesa")rpc("linked_tables",{p_branch:L.branch}).then(a=>(a||[]).forEach(n=>{const b=document.querySelector(`.tbtn[data-n="${n}"]`);if(b){b.classList.add("busy");b.querySelector("small").textContent="Ya vinculada"}})).catch(()=>{});
 }
 function startRole(r){L.role=r;saveL();SU.step=1;SU.role=null;tryFullscreen();render();if(srv())srvRefresh()}
+function secretMenu(){askPin(showSecretMenu,"🔒 PIN del gerente",srv()?srvCheckManager:STAFF_PIN)}
+function showSecretMenu(){
+  const t=T();
+  modal(`<div class="modal"><div class="mh"><h3>🔒 Menú del gerente</h3><button class="x" onclick="SM.pin=null;closeModal()">✕</button></div>
+  <div class="mb"><p style="margin-top:0;color:var(--mut)">📍 ${esc(BRANCHES[L.branch]||"")} · Mesa ${L.table} · ${({libre:"libre",ocupada:"con cuenta abierta",cuenta:"pidió la cuenta",pagada:"pagada"})[t.status]}${srv()?" · "+(SRV.netOk===false?"🔴 sin conexión":"🟢 en línea"):" · modo demo"}</p>
+  <div class="choices" style="display:grid;gap:10px">
+    <button class="choice" onclick="startRelink()">🔁 Cambiar mesa o sucursal</button>
+    <button class="choice" onclick="location.reload()">🔄 Recargar la app</button>
+    <button class="choice" onclick="ask('¿Desvincular esta tablet y volver al inicio?',()=>exitMesa())">🚪 Desvincular y salir al inicio</button>
+  </div></div></div>`);
+}
+function startRelink(){closeModal();SU.prev={b:L.branch,t:L.table};SU.relink=true;SU.role="mesa";SU.step=2;render()}
+function exitMesa(){SM.pin=null;SU.relink=false;if(srv())return srvExit();L.role=null;saveL();SU.step=1;render()}
 function goSetup(){
+  if(L.role==="mesa")return secretMenu();
   if(srv()){
-    if(L.role==="mesa")return askPin(srvExit,"PIN del gerente para desvincular la tablet",v=>srvPair(L.table,v));
     return askPin(srvExit,"PIN para salir",v=>srvCheckPin(SRV.role||"mesero",v));
   }
   askPin(()=>{L.role=null;saveL();SU.step=1;render()},"PIN para salir",L.role==="owner"?OWNER_PIN:STAFF_PIN)}
@@ -648,7 +686,7 @@ function askPin(ok,title,pin){
   });
 }
 /* mantener presionado el logo 3 s = salir (requiere PIN) */
-function longPress(el){let tm;const st=e=>{e.stopPropagation();tm=setTimeout(()=>goSetup(),3000)},en=()=>clearTimeout(tm);
+function longPress(el){let tm;const st=e=>{e.stopPropagation();tm=setTimeout(()=>{try{navigator.vibrate&&navigator.vibrate(60)}catch(x){}goSetup()},5000)},en=()=>clearTimeout(tm);
   el.addEventListener("touchstart",st,{passive:true});el.addEventListener("mousedown",st);
   ["touchend","touchcancel","mouseup","mouseleave"].forEach(x=>el.addEventListener(x,en));el.addEventListener("click",e=>e.stopPropagation())}
 
@@ -788,6 +826,7 @@ function openAccount(){
   </div>
   <div class="mf">${canBill(t)?`<button class="btn" onclick="closeModal()">Seguir pidiendo</button><button class="btn pri big" style="flex:1" onclick="requestBill()">Pedir la cuenta</button>`
     :`<div style="flex:1;color:var(--mut);font-size:14px;line-height:1.4">${t.orders.length?"🍽️ Podrás pedir la cuenta cuando te entreguen todo tu pedido.":"Aún no hay pedidos en tu cuenta."}</div><button class="btn pri" onclick="closeModal()">Seguir pidiendo</button>`}</div></div>`);
+  liveModal=openAccount;
 }
 const canBill=t=>t.orders.length>0&&t.orders.every(o=>o.status==="entregado");
 function setTip(p){const t=T();if(t.tipLocked)return;t.tipPct=p;save();openAccount();if(srv())act("set_tip",{p_pct:p})}
@@ -824,7 +863,7 @@ function renderBilling(){
   const t=T();const tt=totals(t);
   const paid=t.status==="pagada";
   $("billingBody").innerHTML=`<div class="center">
-    <div class="logo" style="justify-content:center;display:inline-flex"><img src="${document.querySelector('#wLogo img').src}" style="height:46px"></div>
+    <div class="logo" id="bLogo" style="justify-content:center;display:inline-flex"><img src="${document.querySelector('#wLogo img').src}" style="height:46px"></div>
     <div class="big-em">${paid?"✅":"🧾"}</div>
     <h1 style="margin:0">${paid?"¡Gracias por tu visita!":"Tu cuenta va en camino"}</h1>
     <p style="color:var(--mut);font-size:18px">${paid?"Pago confirmado. ¡Te esperamos pronto en La Barbacheria!":`Mesa ${L.table} · Pago con <b>${esc(t.method)}</b>. Tu mesero llegará en un momento.`}</p>
@@ -839,6 +878,7 @@ function renderBilling(){
       <div class="code-dots" id="ccDots"></div>
       <div class="keypad" id="ccPad">${[1,2,3,4,5,6,7,8,9,"⌫",0,"✓"].map(k=>`<button data-k="${k}">${k}</button>`).join("")}</div>
     </div></div>`;
+  longPress($("bLogo"));
   let v="";
   const draw=()=>$("ccDots").innerHTML=[0,1,2,3].map(i=>`<i class="${i<v.length?"on":""}"></i>`).join("");draw();
   document.querySelectorAll("#ccPad button").forEach(b=>b.onclick=()=>{
@@ -887,7 +927,7 @@ function renderStaff(){
   $("soundBtn").textContent=soundOn?"🔔 Sonido":"🔕 Silencio";
   const al=alertsArr().length;
   const newO=tablesArr().reduce((a,{t})=>a+t.orders.filter(o=>o.status==="nuevo").length,0);
-  const tabs=[["pedidos","🔥 Pedidos",newO],["alertas","🔔 Alertas",al],["mesas","🪑 Mesas",0],["menu","📋 Menú / agotados",0],["resumen","📊 Resumen",0]];
+  const tabs=[["pedidos","🔥 Pedidos",newO],["alertas","🔔 Alertas",al],["mesas","🪑 Mesas",0],["menu","📋 Menú / agotados",0],["resumen","📊 Resumen",0]].concat(srv()&&canRole("gerente")?[["corr","🛠️ Correcciones",0]]:[]);
   $("sTabs").innerHTML=tabs.map(([id,n,b])=>`<button class="tab ${sTab===id?"on":""}" onclick="sTab='${id}';renderStaff()">${n}${b?`<span class="badge">${b}</span>`:""}</button>`).join("");
   const B=$("sBody");
   if(sTab==="pedidos"){
@@ -915,6 +955,7 @@ function renderStaff(){
     B.innerHTML=`<p style="color:var(--mut);margin-top:0">Marca productos como agotados: desaparecen para ordenar en todas las mesas al instante.</p>`+
       CATS.map(c=>`<div class="sec-title">${c.name}</div>`+MENU.filter(m=>m.cat===c.id).map(m=>`<div class="mrow"><span style="font-size:26px">${m.em}</span><div class="grow"><b>${m.name}</b><br><small style="color:var(--mut)">${fmt(m.price)}</small></div><span style="color:var(--mut);font-size:13px">${S.off[m.id]?"Agotado":"Disponible"}</span><button class="switch ${S.off[m.id]?"":"on"}" onclick="toggleOff('${m.id}')"></button></div>`).join("")).join("");
   }
+  if(sTab==="corr")renderCorr(B);
   if(sTab==="resumen"){
     const s=S.sales[L.branch];
     const open=tablesArr().filter(x=>x.t.status!=="libre");
@@ -953,7 +994,7 @@ function advance(n,oid,st){const o=S.branches[L.branch][n].orders.find(x=>x.id==
 function attendCall(n,cid){const t=S.branches[L.branch][n];t.calls=t.calls.filter(c=>c.id!==cid);save();if(srv())act("attend_call",{p_call_id:cid})}
 function toggleOff(id){if(srv())return act("set_sold_out",{p_branch:L.branch,p_product:id,p_off:!S.off[id]});S.off[id]=!S.off[id];save()}
 function tableDetail(n){
-  const t=S.branches[L.branch][n];const tt=totals(t);
+  const t=S.branches[L.branch][n];const tt=totals(t);setTimeout(()=>{liveModal=()=>tableDetail(n)},0);
   modal(`<div class="modal"><div class="mh"><h3>Mesa ${n}</h3><button class="x" onclick="closeModal()">✕</button></div>
   <div class="mb">
     ${t.status==="libre"?`<p style="color:var(--mut)">Mesa libre.</p>`:""}
@@ -963,8 +1004,46 @@ function tableDetail(n){
   </div>
   <div class="mf">
     ${(t.status==="ocupada"||t.status==="cuenta")&&canRole("cajero")?`<button class="btn ok big" style="flex:1" ${t.orders.length?"":"disabled"} onclick="confirmPaid(${n})">💰 Confirmar pago completo</button>`:""}
+    ${t.status!=="libre"&&srv()&&canRole("gerente")?`<button class="btn" onclick="moveTable(${n})">↔️ Mover</button>`:""}
     ${t.status!=="libre"&&(t.status==="pagada"||canRole("cajero"))?`<button class="btn" onclick="ask('¿Liberar la mesa sin código? Se cancela la sesión.',()=>closeTable(${L.branch},${n}))">Liberar</button>`:""}
   </div></div>`);
+}
+/* mover la cuenta abierta de una mesa a otra mesa libre de la sucursal (gerente) */
+function moveTable(n){
+  const t=S.branches[L.branch][n];
+  modal(`<div class="modal"><div class="mh"><h3>↔️ Mover la cuenta de la mesa ${n}</h3><button class="x" onclick="tableDetail(${n})">✕</button></div>
+  <div class="mb"><p style="margin-top:0;color:var(--mut)">Elige la mesa libre a la que pasa la cuenta. La tablet de la mesa ${n} deberá cambiarse desde su menú del gerente.</p>
+  <div class="table-grid">${tablesArr().map(({n:m,t:x})=>`<button class="tbtn ${x.status!=="libre"?"busy":""}" ${x.status!=="libre"?"disabled":""} onclick="doCorrect('${t.visitId}',${L.branch},${m})"><b>${m}</b><small>${x.status==="libre"?"Libre":"Ocupada"}</small></button>`).join("")}</div></div></div>`);
+}
+async function doCorrect(vid,b,m,ownerPin){
+  closeModal();
+  const r=await act("correct_visit",{p_visit_id:vid,p_branch:b,p_table:m,p_owner_pin:ownerPin||null});
+  if(r&&r.ok){toast(`✓ Cuenta pasada a ${BRANCHES[b]} · mesa ${m}`);corrCache.t=0;renderStaff();return true}
+  if(r&&r.error)toast(ERR[r.error]||r.error,"#e5322d");return false;
+}
+/* correcciones del día: cuentas registradas con mesa o sucursal equivocada */
+const corrCache={t:0,b:null,data:null,busy:false};
+function renderCorr(B){
+  if(Date.now()-corrCache.t>15000||corrCache.b!==L.branch){
+    if(!corrCache.busy){corrCache.busy=true;rpc("visits_today",{p_branch:L.branch}).then(d=>{corrCache.data=d||[];corrCache.t=Date.now();corrCache.b=L.branch})
+      .catch(e=>toast(errText(e),"#e5322d")).finally(()=>{corrCache.busy=false;if(sTab==="corr")renderStaff()})}
+    if(!corrCache.data||corrCache.b!==L.branch){B.innerHTML=`<p style="color:var(--mut)">Cargando cuentas del día…</p>`;return}
+  }
+  const st=v=>v.cancelled?"Cancelada":v.open?"Abierta":v.closed_at?"Cerrada":v.paid_at?"Pagada":"—";
+  B.innerHTML=`<p style="color:var(--mut);margin-top:0">Si una tablet estuvo en la mesa o sucursal equivocada, corrige aquí sus cuentas del día. Queda registrado quién y cuándo. Para pasar una cuenta a otra sucursal se pide el PIN del dueño.</p>`+
+    (corrCache.data.length?corrCache.data.map(v=>`<div class="mrow"><div class="grow"><b>Mesa ${v.table}</b> · ${hhmm(msOf(v.opened_at))} · ${st(v)}<br><small style="color:var(--mut)">${v.items} producto(s) · ${fmt(+v.total||0)}</small></div><button class="btn" onclick="fixVisit('${v.id}',${v.table})">Corregir</button></div>`).join(""):`<p class="center" style="color:var(--mut)">Aún no hay cuentas hoy.</p>`);
+}
+const FIX={};
+function fixVisit(id,table,b){
+  FIX.id=id;FIX.b=b??L.branch;
+  modal(`<div class="modal"><div class="mh"><h3>Corregir cuenta · mesa ${table}</h3><button class="x" onclick="closeModal()">✕</button></div>
+  <div class="mb"><div class="opt-h">Sucursal correcta</div><div class="choices">${BRANCHES.map((x,i)=>`<button class="choice ${FIX.b===i?"on":""}" onclick="fixVisit('${id}',${table},${i})">${x.replace("Sucursal ","")}</button>`).join("")}</div>
+  <div class="opt-h">Mesa correcta</div><div class="table-grid">${Array.from({length:TABLES},(_,i)=>`<button class="tbtn" onclick="fixTo(${i+1})"><b>${i+1}</b></button>`).join("")}</div></div></div>`);
+}
+function fixTo(m){
+  const {id,b}=FIX;
+  FIX.m=m;if(b===L.branch)return ask(`¿Pasar la cuenta a la mesa ${m}?`,()=>doCorrect(FIX.id,FIX.b,FIX.m));
+  askPin(()=>{},"PIN del dueño para cambiar de sucursal",async v=>{const ok=await doCorrect(id,b,m,v);return ok?true:"No se pudo: revisa el PIN del dueño"});
 }
 function confirmPaid(n){
   if(srv()){closeModal();act("confirm_paid",{p_branch:L.branch,p_table:n}).then(r=>{if(r){const t=S.branches[L.branch][n];if(t.status!=="pagada"){t.status="pagada";t.closeCode=r.close_code}tableDetail(n)}});return}
@@ -1013,6 +1092,7 @@ render();resetIdle();
 if(srv()&&(L.role||LS.getItem("lb_srv_auth")))srvRefresh();
 setInterval(()=>{if(srv()&&L.role)srvRefresh()},20000);
 window.addEventListener("online",()=>srvRefresh());
+try{history.pushState({lb:1},"",location.href);window.addEventListener("popstate",()=>{history.pushState({lb:1},"",location.href);if(L.role==="mesa")closeModal()})}catch(e){}
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)srvRefresh()});
 </script>
 </body>
