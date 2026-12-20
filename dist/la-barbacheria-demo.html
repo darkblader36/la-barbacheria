@@ -460,7 +460,7 @@ const ERR={sin_sesion:"La sesión terminó. Entra de nuevo con tu PIN.",sin_perm
   propina_fija:"La propina ya quedó fija.",sin_pedidos:"La mesa no tiene pedidos.",estado_invalido:"La mesa cambió de estado. Intenta de nuevo.",mesa_pagada:"La mesa ya está pagada.",
   pedido_cancelado:"El pedido fue cancelado.",bloqueado:"Demasiados intentos. Espera 10 minutos.",pin:"PIN incorrecto.",codigo:"Código incorrecto.",no_pagada:"El pago aún no se confirma en el panel del restaurante.",
   mesa_invalida:"Mesa no válida.",sucursal_invalida:"Sucursal no válida.",mesa_vinculada:"Esa mesa ya tiene una tablet vinculada.",
-  requiere_dueno:"Para mover una cuenta a otra sucursal se necesita el PIN del dueño.",destino_ocupado:"La mesa elegida tiene una cuenta abierta.",visita_inexistente:"La cuenta ya no existe."};
+  requiere_dueno:"Para mover una cuenta a otra sucursal se necesita el PIN del dueño.",destino_ocupado:"La mesa elegida tiene una cuenta abierta.",visita_inexistente:"La cuenta ya no existe.",sin_cuenta:"Esta mesa no tiene una cuenta abierta.",ya_pagada:"La cuenta ya está pagada: ciérrala con el código.",mesa_invalida:"Elige otra mesa."};
 const isNet=e=>!(e&&e.code)&&/fetch|network|load failed|timeout|conexi/i.test(String(e&&(e.message||e)));
 function errText(e){const m=String(e&&(e.message||e.error||e)||"");const k=Object.keys(ERR).find(k=>m.includes(k));if(k)return ERR[k];
   if(isNet(e))return "Sin conexión con el servidor. Revisa el internet.";return "Error del servidor: "+m.slice(0,80)}
@@ -665,10 +665,25 @@ function showSecretMenu(){
   modal(`<div class="modal"><div class="mh"><h3>🔒 Menú del gerente</h3><button class="x" onclick="SM.pin=null;closeModal()">✕</button></div>
   <div class="mb"><p style="margin-top:0;color:var(--mut)">📍 ${esc(BRANCHES[L.branch]||"")} · Mesa ${L.table} · ${({libre:"libre",ocupada:"con cuenta abierta",cuenta:"pidió la cuenta",pagada:"pagada"})[t.status]}${srv()?" · "+(SRV.netOk===false?"🔴 sin conexión":"🟢 en línea"):" · modo demo"}</p>
   <div class="choices" style="display:grid;gap:10px">
-    <button class="choice" onclick="startRelink()">🔁 Cambiar mesa o sucursal</button>
+    ${srv()&&t.visitId&&(t.status==="ocupada"||t.status==="cuenta")?`<button class="choice" onclick="sendVisitPick()">📤 Pasar la cuenta a otra mesa<br><small style="color:var(--mut);font-weight:500">Los clientes se cambiaron de mesa; esta tablet se queda aquí</small></button>`:""}
+    <button class="choice" onclick="startRelink()">🔁 Cambiar esta tablet de mesa o sucursal<br><small style="color:var(--mut);font-weight:500">Solo si mueves la tablet; la cuenta se va con ella</small></button>
     <button class="choice" onclick="location.reload()">🔄 Recargar la app</button>
     <button class="choice" onclick="ask('¿Desvincular esta tablet y volver al inicio?',()=>exitMesa())">🚪 Desvincular y salir al inicio</button>
   </div></div></div>`);
+}
+/* pasar la cuenta de esta mesa a otra (los clientes se cambiaron de lugar) */
+async function sendVisitPick(){
+  let tabs=null;try{tabs=await rpc("linked_tables",{p_branch:L.branch})}catch(e){}
+  modal(`<div class="modal"><div class="mh"><h3>📤 ¿A qué mesa pasa la cuenta?</h3><button class="x" onclick="SM.pin=null;closeModal()">✕</button></div>
+  <div class="mb"><p style="margin-top:0;color:var(--mut)">La cuenta de la mesa ${L.table} (${T().orders.length} pedido${T().orders.length===1?"":"s"}) aparecerá en la tablet de la mesa elegida, que debe estar libre. Esta tablet queda lista para nuevos clientes.</p>
+  <div class="table-grid">${Array.from({length:TABLES},(_,i)=>i+1).filter(m=>m!==L.table).map(m=>`<button class="tbtn" onclick="sendVisitAsk(${m},${tabs&&!tabs.includes(m)?1:0})"><b>${m}</b><small>${tabs?(tabs.includes(m)?"Con tablet":"Sin tablet"):""}</small></button>`).join("")}</div></div></div>`);
+}
+const SV={m:null};
+function sendVisitAsk(m,noTab){SV.m=m;ask(`¿Pasar la cuenta de la mesa ${L.table} a la mesa ${m}?${noTab?" Esa mesa no tiene tablet: el cobro y cierre se harán desde el panel.":""}`,()=>sendVisitGo())}
+async function sendVisitGo(){
+  let r;try{r=await rpc("send_visit",{p_table:SV.m,p_pin:SM.pin||""})}catch(e){return toast(errText(e),"#e5322d")}
+  if(r&&r.ok){SM.pin=null;toast(`✓ Cuenta pasada a la mesa ${SV.m}`,"#2fa84f");srvRefresh()}
+  else toast(ERR[r&&r.error]||ERR.pin,"#e5322d");
 }
 function startRelink(){closeModal();SU.prev={b:L.branch,t:L.table};SU.relink=true;SU.role="mesa";SU.step=2;render()}
 function exitMesa(){SM.pin=null;SU.relink=false;if(srv())return srvExit();L.role=null;saveL();SU.step=1;render()}

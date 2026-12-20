@@ -448,6 +448,28 @@ language sql stable security definer set search_path = '' as $$
    where role = 'mesa' and branch_id = p_branch and expires_at > now() and uid is distinct from auth.uid()
 $$;
 
+-- Menú del gerente en la tablet: pasar la cuenta abierta de esta mesa a otra mesa libre de la sucursal
+-- (los clientes se cambiaron de lugar). Pide el PIN del gerente (o del dueño) en el momento.
+create or replace function public.send_visit(p_table smallint, p_pin text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare me public.sessions := private.me(); scope text; ok boolean; src public.tables; dst public.tables;
+begin
+  if me.role is distinct from 'mesa' then raise exception 'sin_permiso'; end if;
+  scope := 'gerente:' || me.branch_id;
+  if private.too_many_attempts(scope) then return jsonb_build_object('ok', false, 'error', 'bloqueado'); end if;
+  ok := private.check_pin(me.branch_id, 'gerente', coalesce(p_pin, '')) or private.check_pin(null, 'dueno', coalesce(p_pin, ''));
+  insert into public.pin_attempts (uid, scope, ok) values (auth.uid(), scope, ok);
+  if not ok then return jsonb_build_object('ok', false, 'error', 'pin'); end if;
+  select * into src from public.tables where branch_id = me.branch_id and table_no = me.table_no;
+  if src.visit_id is null then return jsonb_build_object('ok', false, 'error', 'sin_cuenta'); end if;
+  if src.status = 'pagada' then return jsonb_build_object('ok', false, 'error', 'ya_pagada'); end if;
+  select * into dst from public.tables where branch_id = me.branch_id and table_no = p_table;
+  if not found or p_table = me.table_no then return jsonb_build_object('ok', false, 'error', 'mesa_invalida'); end if;
+  if dst.status <> 'libre' then return jsonb_build_object('ok', false, 'error', 'destino_ocupado'); end if;
+  perform private.move_visit(src.visit_id, me.branch_id, p_table);
+  return jsonb_build_object('ok', true, 'table', p_table);
+end $$;
+
 -- Dónde quedó una cuenta abierta (la tablet de la mesa de origen avisa "Tu cuenta pasó a la mesa N").
 -- Solo para dispositivos con sesión; el id de la visita no se puede adivinar.
 create or replace function public.visit_moved(p_visit_id uuid) returns jsonb
@@ -857,7 +879,7 @@ do $$
 declare f text;
 begin
   foreach f in array array['login_pin(smallint,text,text)','pair_table(smallint,smallint,text,boolean,boolean)','logout()',
-    'check_manager_pin(text)','linked_tables(smallint)','visit_moved(uuid)','correct_visit(uuid,smallint,smallint,text)','visits_today(smallint)',
+    'check_manager_pin(text)','linked_tables(smallint)','visit_moved(uuid)','send_visit(smallint,text)','correct_visit(uuid,smallint,smallint,text)','visits_today(smallint)',
     'set_pin(smallint,text,text)','open_table()','place_order(uuid,jsonb,smallint,smallint)',
     'call_waiter(uuid,text)','set_tip(smallint)','request_bill(text)','back_to_menu()','close_table(text)',
     'set_order_status(uuid,text)','attend_call(uuid)','confirm_paid(smallint,smallint,jsonb)',
