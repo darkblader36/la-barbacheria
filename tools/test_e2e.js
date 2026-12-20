@@ -22,7 +22,10 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
   ok(await A.locator('text=PIN de demo').count()===0,'modo servidor oculta los PIN de demo');
   await A.click('text=Tablet de mesa');await A.evaluate(()=>suBranch(9));await A.click('.tbtn >> nth=0');
   await pin(A,'000000');await A.waitForSelector('.toast:has-text("PIN incorrecto")');ok(true,'PIN incorrecto rechazado por el servidor');
-  await pin(A,PINS.gerente);await wait(A,()=>L.role==='mesa'&&SRV.role==='mesa');ok(true,'tablet vinculada a Pruebas mesa 1 con PIN de gerente');
+  await pin(A,PINS.gerente);
+  await wait(A,()=>L.role==='mesa'||document.querySelector('#modalRoot').innerText.includes('ya tiene una tablet'));
+  if(await A.evaluate(()=>L.role!=='mesa')){await A.evaluate(()=>{closeModal();pairForce()});ok(true,'mesa 1 ya tenía tablet (prueba anterior): se reemplaza con confirmación')}
+  await wait(A,()=>L.role==='mesa'&&SRV.role==='mesa');ok(true,'tablet vinculada a Pruebas mesa 1 con PIN de gerente');
   // mesero y cajero
   const B=await device(b,'mesero');await B.click('text=Panel del restaurante');await B.evaluate(()=>suBranch(9));
   await B.click('text=Mesero');await pin(B,PINS.mesero);await wait(B,()=>SRV.role==='mesero'&&SRV.ch);ok(true,'mesero entra con su PIN');
@@ -68,7 +71,29 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
   await A.waitForTimeout(700);for(const d of code)await A.click(`#ccPad button[data-k="${d}"]`);
   await wait(A,()=>T().status==='libre'&&T().orders.length===0);ok(true,'código correcto libera la mesa');
   await wait(C,()=>S.branches[9][1].status==='libre');ok(true,'el panel ve la mesa libre');
+  // una sola tablet por mesa
+  const D=await device(b,'tablet2');await D.click('text=Tablet de mesa');await D.evaluate(()=>suBranch(9));
+  await wait(D,()=>(document.querySelector('.tbtn[data-n="1"] small')||{}).textContent==='Ya vinculada');ok(true,'otra tablet ve la mesa 1 como "Ya vinculada"');
+  ok(await D.evaluate(v=>srvPairTry(1,v),PINS.gerente)==='vinculada','el servidor no deja vincular una segunda tablet a la mesa 1');
+  // menú secreto: PIN del gerente verificado por el servidor
+  ok(await A.evaluate(()=>srvCheckManager('000000'))!==true,'menú secreto rechaza un PIN incorrecto');
+  ok(await A.evaluate(v=>srvCheckManager(v),PINS.gerente)===true,'menú secreto acepta el PIN del gerente');
+  // cambiar la tablet de mesa: la cuenta abierta se va con ella
+  await A.evaluate(()=>{openSession();quickAdd('d1')});await A.waitForTimeout(800);await A.evaluate(()=>sendOrder(true));
+  await wait(C,()=>S.branches[9][1].orders.length===1);
+  ok(await A.evaluate(v=>srvPairTry(2,v),PINS.gerente)===true,'la tablet se cambia a la mesa 2');
+  await wait(C,()=>S.branches[9][2].orders.length===1&&S.branches[9][1].status==='libre');ok(true,'la cuenta abierta pasó con la tablet a la mesa 2');
+  await A.evaluate(()=>{L.table=2;saveL()});await wait(A,()=>T().orders.length===1);ok(true,'la tablet ve su cuenta en la mesa 2');
+  // mover mesa desde el panel: cajero sí, mesero no
+  const vid=await C.evaluate(()=>S.branches[9][2].visitId);
+  const rm=await B.evaluate(v=>rpc('correct_visit',{p_visit_id:v,p_branch:9,p_table:1,p_owner_pin:null}).then(()=>'movió',e=>e.message),vid);
+  ok(rm.includes('sin_permiso'),'el servidor no deja al mesero mover la cuenta');
+  ok(await C.evaluate(v=>doCorrect(v,9,1),vid)===true,'el cajero mueve la cuenta de la mesa 2 a la 1');
+  await wait(B,()=>S.branches[9][1].orders.length===1&&S.branches[9][2].status==='libre');ok(true,'el mesero ve el cambio de mesa en vivo');
+  // limpieza: mesas libres y tablets de prueba desvinculadas
+  for(const n of [1,2])await C.evaluate(n=>rpc('release_table',{p_branch:9,p_table:n}),n);
+  for(const P of [A,D])await P.evaluate(()=>rpc('logout').catch(()=>0));
   ok(await A.evaluate(()=>localStorage.getItem('lb_demo_v1'))===null,'el modo servidor no escribió datos de demo');
-  const errs=[...A.errs,...B.errs,...C.errs];ok(errs.length===0,'sin errores de JavaScript '+errs.join(' | '));
+  const errs=[...A.errs,...B.errs,...C.errs,...D.errs];ok(errs.length===0,'sin errores de JavaScript '+errs.join(' | '));
   await b.close();
 })().catch(e=>{console.error(e.message);process.exit(1)});
