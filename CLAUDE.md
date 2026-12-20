@@ -18,7 +18,8 @@ Documento de arranque para cualquier chat que trabaje en este proyecto. Léelo c
 - **Estado:** `localStorage` (clave `lb_demo_v1`), con sincronización solo dentro del mismo navegador (`BroadcastChannel` y evento `storage`).
 - **Empaquetado:** `tools/build_single.py` genera `dist/la-barbacheria-demo.html`, un solo archivo con logo y fotos incrustados, para abrir en el celular.
 - **Demo publicada:** GitHub Pages desde `main`: https://darkblader36.github.io/la-barbacheria/ (repositorio público).
-- **Por definir:** backend en tiempo real (Supabase o Firebase), impresión de tickets, PAC para facturación.
+- **Servidor (en construcción, rama `feature/servidor`):** Supabase (Postgres + Realtime + RLS). Esquema en `supabase/schema.sql`; ver `supabase/README.md`. Elegido sobre Firebase por ser relacional (reportes, corte de caja, facturas, auditoría), costo predecible y código abierto.
+- **Por definir:** impresión de tickets, PAC para facturación.
 - **Requisito fundamental:** el sistema debe funcionar sin internet (ver pendientes). Nunca guardar claves secretas en este repositorio, que es público.
 
 ## Estructura de carpetas
@@ -28,6 +29,12 @@ logo.jpg                   logo oficial
 img/                       fotos de demostración (Unsplash) y img/CREDITS.md con sus créditos
 dist/                      versión de un solo archivo para el celular (generada)
 tools/build_single.py      genera dist/
+tools/gen_menu_seed.py     genera supabase/seed_menu.sql desde MENU de index.html
+tools/test_server.sh       prueba el esquema en un Postgres local (46 pruebas)
+supabase/schema.sql        tablas, RLS, funciones del negocio y tiempo real
+supabase/seed_menu.sql     menú y precios para el servidor (generado)
+supabase/README.md         instalación en Supabase y permisos por rol
+supabase/tests/            simulación mínima de Supabase y prueba del flujo
 CLAUDE.md                  este archivo
 ```
 
@@ -53,8 +60,13 @@ Item = { pid, name, price, extra, qty, opts: [], note, cat }
 ```
 El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están como constantes en `index.html`.
 
-### Planeado (backend)
-Tablas relacionales propuestas: `branches`, `tables`, `menu_categories`, `menu_items`, `menu_options`, `orders`, `order_items`, `order_item_options`, `calls`, `payments`, `tips`, `staff` (con rol y PIN), `cash_sessions` (corte de caja), `invoices` (autofactura), `audit_log` (quién cambió qué y cuándo).
+### Servidor (`supabase/schema.sql`)
+- Tablas: `branches`, `tables` (estado actual), `visits` (de abrir a liberar la mesa: propina, método, totales), `orders`, `order_items`, `calls`, `payments`, `visit_secrets` (código de cierre, solo personal), `menu_items`, `menu_extras`, `sold_out` (por sucursal), `role_pins` (hash), `sessions` (dispositivo → rol), `pin_attempts`, `audit_log`.
+- Roles: `mesa` (tablet vinculada), `mesero`, `cajero`, `gerente`, `dueno`. PIN por rol y sucursal; el del dueño es global.
+- Las tablas solo se leen (RLS por rol y sucursal). Todo cambio pasa por funciones RPC que validan, calculan precios y totales, y escriben en `audit_log`.
+- `get_state()` devuelve todo lo visible para el dispositivo, con forma parecida al estado de la demo.
+- Pedidos y llamados usan uuid generado en el dispositivo: reenvíos sin duplicar (base para la cola sin internet).
+- Planeado después: `menu_categories`, `menu_options`, `staff` por empleado, `cash_sessions`, `invoices`.
 
 ## Terminado y funcional (demo)
 - Asistente de inicio por pasos: rol, sucursal y mesa. PIN del personal `1234` y PIN del dueño `9999`.
@@ -69,10 +81,19 @@ Tablas relacionales propuestas: `branches`, `tables`, `menu_categories`, `menu_i
 - Modo kiosco: no se sale del menú sin PIN (mantener el logo 3 segundos).
 - Vista del dueño: recaudado del día por sucursal, mesas abiertas, propinas y ticket promedio (solo dentro del mismo dispositivo).
 - Diálogos propios (no los del navegador) y funcionamiento aunque el navegador bloquee el almacenamiento.
+- Servidor, avance 1 (rama `feature/servidor`, sin integrar todavía): esquema de Supabase probado localmente. La app todavía no lo usa.
+
+## Servidor: avances (rama `feature/servidor`)
+- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, 46 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
+- [ ] **Avance 2:** capa de datos en `index.html` con modo demo (localStorage, sin tocar sus datos) y modo servidor.
+- [ ] **Avance 3:** pantallas de acceso con PIN y vinculación de tablets.
+- [ ] **Avance 4:** tiempo real en panel y vista del dueño.
+- [ ] **Avance 5:** prueba con 2 o 3 dispositivos e integración a `main`.
+- Falta del usuario: crear el proyecto en Supabase (región East US) e instalarlo según `supabase/README.md`. Solo compartir `Project URL` y `anon public key`.
 
 ## Pendiente, en orden
-1. **Servidor en tiempo real**: base de datos, sincronización entre tablets, panel y dueño, y acceso por PIN y rol. *Opus, esfuerzo medio. Prerrequisito de todo lo siguiente.*
-2. **Funcionamiento sin internet**: PWA con service worker y cola local de pedidos que se sincroniza al volver la conexión. *Opus, esfuerzo medio. Requiere el punto 1.*
+1. **Servidor en tiempo real**: base de datos, sincronización entre tablets, panel y dueño, y acceso por PIN y rol. *Opus, esfuerzo medio. Prerrequisito de todo lo siguiente. En curso (ver avances arriba).*
+2. **Funcionamiento sin internet**: PWA con service worker y cola local de pedidos que se sincroniza al volver la conexión. *Opus, esfuerzo medio. Requiere el punto 1.* **Decisión tomada:** en cada sucursal, router con respaldo automático 4G/5G (unos 1,000 a 1,500 MXN más plan de datos), porque mantiene a tablets, panel y dueño conectados en tiempo real desde cualquier lugar. Revisar antes la señal celular de cada local. Una mini PC local queda como opción futura solo si se necesita operar sin internet ni red celular.
 3. **Admin con pedidos de mesa**: el personal captura pedidos de clientes que no usan la tablet, y todas las ventas quedan registradas. *Sonnet, esfuerzo medio.*
 4. **Registro de cambios y permisos por empleado**: quién modificó o canceló cada pedido, y qué puede hacer cada rol (mesero, cajero, gerente). *Sonnet, esfuerzo medio.*
 5. **Corte de caja**: apertura y cierre de turno, efectivo contra tarjeta, faltantes y sobrantes. *Sonnet, esfuerzo medio.*
@@ -94,3 +115,5 @@ Tablas relacionales propuestas: `branches`, `tables`, `menu_categories`, `menu_i
 ## Reglas para cada chat
 - Al empezar: leer este archivo, revisar `git log` y crear o retomar la rama del módulo.
 - Al terminar: build, prueba del flujo, actualizar "Terminado" y "Pendiente", commit y push.
+- Si se cambia `supabase/schema.sql` o el menú: `python3 tools/gen_menu_seed.py` y `tools/test_server.sh` (requiere `apt-get install postgresql`).
+- Nunca borrar datos de la demo (`lb_demo_v1`) ni del servidor salvo que sea indispensable y la persona usuaria lo apruebe.

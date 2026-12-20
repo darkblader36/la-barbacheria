@@ -1,0 +1,754 @@
+-- =====================================================================
+-- La Barbacheria · Esquema del servidor (Supabase / Postgres)
+--
+-- Cómo se usa: copiar todo este archivo en Supabase → SQL Editor → Run.
+-- Se puede ejecutar varias veces: no borra datos.
+--
+-- Principios
+--  * Este archivo es PÚBLICO: no contiene PIN, contraseñas ni claves.
+--    Los PIN se cargan aparte desde el SQL Editor (ver supabase/README.md).
+--  * Los dispositivos entran con "inicio de sesión anónimo" de Supabase y
+--    después se identifican con PIN + rol + sucursal (login_pin / pair_table).
+--  * Nadie escribe directo en las tablas: todo cambio pasa por funciones
+--    (RPC) que validan rol, sucursal y reglas del negocio, y lo registran
+--    en audit_log.
+--  * Los precios los calcula el servidor con menu_items / menu_extras;
+--    la tablet solo dice qué producto y cuántos.
+--  * Cada pedido y llamado trae un id (uuid) generado en la tablet. Si se
+--    reenvía, no se duplica. Esto permite la cola sin internet (pendiente 2).
+-- =====================================================================
+
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+
+-- Funciones internas: este esquema NO se expone por la API.
+create schema if not exists private;
+revoke all on schema private from public;
+
+-- ---------------------------------------------------------------------
+-- Tablas
+-- ---------------------------------------------------------------------
+create table if not exists public.branches (
+  id          smallint primary key,
+  name        text not null,
+  table_count smallint not null default 12 check (table_count between 1 and 99)
+);
+
+create table if not exists public.menu_items (
+  id     text primary key,               -- mismo id que MENU en index.html (p1, b2…)
+  cat    text not null,
+  name   text not null,
+  price  numeric(10,2) not null check (price >= 0),
+  active boolean not null default true
+);
+
+create table if not exists public.menu_extras (   -- extras con costo (hamburguesa)
+  name  text primary key,
+  price numeric(10,2) not null check (price >= 0)
+);
+
+create table if not exists public.sold_out (      -- agotados por sucursal
+  branch_id  smallint not null references public.branches(id),
+  product_id text     not null references public.menu_items(id),
+  at         timestamptz not null default now(),
+  primary key (branch_id, product_id)
+);
+
+-- Una "visita" = desde que se abre la mesa hasta que se libera.
+create table if not exists public.visits (
+  id          uuid primary key default gen_random_uuid(),
+  branch_id   smallint not null references public.branches(id),
+  table_no    smallint not null,
+  opened_at   timestamptz not null default now(),
+  tip_pct     smallint not null default 10 check (tip_pct between 0 and 100),
+  tip_locked  boolean  not null default false,
+  method      text check (method in ('Efectivo','Tarjeta','Mixto','Dividir cuenta')),
+  bill_at     timestamptz,
+  paid_at     timestamptz,
+  closed_at   timestamptz,
+  cancelled   boolean not null default false,
+  subtotal    numeric(10,2),
+  tip         numeric(10,2),
+  total       numeric(10,2)
+);
+create index if not exists visits_branch_paid on public.visits (branch_id, paid_at);
+
+create table if not exists public.tables (
+  branch_id smallint not null references public.branches(id),
+  table_no  smallint not null,
+  status    text not null default 'libre' check (status in ('libre','ocupada','cuenta','pagada')),
+  visit_id  uuid references public.visits(id),
+  primary key (branch_id, table_no)
+);
+
+-- Código de cierre: solo lo ve el personal, nunca la tablet de la mesa.
+create table if not exists public.visit_secrets (
+  visit_id   uuid primary key references public.visits(id),
+  branch_id  smallint not null,
+  close_code text not null
+);
+
+create table if not exists public.orders (
+  id         uuid primary key,                 -- generado en el dispositivo
+  visit_id   uuid not null references public.visits(id),
+  branch_id  smallint not null,
+  table_no   smallint not null,
+  status     text not null default 'nuevo'
+             check (status in ('nuevo','preparando','listo','entregado','cancelado')),
+  source     text not null check (source in ('mesa','personal')),
+  created_at timestamptz not null default now(),
+  created_by uuid,
+  updated_at timestamptz not null default now()
+);
+create index if not exists orders_visit on public.orders (visit_id);
+create index if not exists orders_branch_status on public.orders (branch_id, status);
+
+create table if not exists public.order_items (
+  id         bigint generated always as identity primary key,
+  order_id   uuid not null references public.orders(id),
+  branch_id  smallint not null,
+  product_id text not null references public.menu_items(id),
+  name       text not null,
+  cat        text not null,
+  unit_price numeric(10,2) not null,
+  extra      numeric(10,2) not null default 0,
+  qty        smallint not null check (qty between 1 and 50),
+  opts       jsonb not null default '[]'::jsonb,
+  note       text not null default ''
+);
+create index if not exists order_items_order on public.order_items (order_id);
+
+create table if not exists public.calls (          -- llamados al mesero
+  id          uuid primary key,                   -- generado en el dispositivo
+  visit_id    uuid not null references public.visits(id),
+  branch_id   smallint not null,
+  table_no    smallint not null,
+  reason      text not null,
+  created_at  timestamptz not null default now(),
+  attended_at timestamptz,
+  attended_by uuid
+);
+create index if not exists calls_visit on public.calls (visit_id);
+
+create table if not exists public.payments (
+  id         uuid primary key default gen_random_uuid(),
+  visit_id   uuid not null references public.visits(id),
+  branch_id  smallint not null,
+  method     text not null,
+  amount     numeric(10,2) not null check (amount >= 0),
+  created_at timestamptz not null default now(),
+  created_by uuid
+);
+
+-- PIN por rol y sucursal (el del dueño no tiene sucursal). Solo el hash.
+create table if not exists public.role_pins (
+  branch_id  smallint references public.branches(id),
+  role       text not null check (role in ('mesero','cajero','gerente','dueno')),
+  pin_hash   text not null,
+  updated_at timestamptz not null default now(),
+  check ((role = 'dueno') = (branch_id is null))
+);
+create unique index if not exists role_pins_uniq on public.role_pins (coalesce(branch_id, -1), role);
+
+-- Sesión de cada dispositivo (usuario anónimo de Supabase → rol).
+create table if not exists public.sessions (
+  uid        uuid primary key references auth.users(id) on delete cascade,
+  branch_id  smallint references public.branches(id),   -- null = dueño (todas)
+  role       text not null check (role in ('mesa','mesero','cajero','gerente','dueno')),
+  table_no   smallint,                                   -- solo para 'mesa'
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  check ((role = 'mesa') = (table_no is not null))
+);
+
+create table if not exists public.pin_attempts (
+  id    bigint generated always as identity primary key,
+  at    timestamptz not null default now(),
+  uid   uuid,
+  scope text not null,
+  ok    boolean not null
+);
+create index if not exists pin_attempts_scope on public.pin_attempts (scope, at);
+create index if not exists pin_attempts_uid on public.pin_attempts (uid, at);
+
+create table if not exists public.audit_log (
+  id        bigint generated always as identity primary key,
+  at        timestamptz not null default now(),
+  uid       uuid,
+  role      text,
+  branch_id smallint,
+  action    text not null,
+  entity    text,
+  entity_id text,
+  data      jsonb
+);
+create index if not exists audit_branch_at on public.audit_log (branch_id, at);
+
+-- ---------------------------------------------------------------------
+-- Datos base: sucursales y mesas (no borra nada existente)
+-- ---------------------------------------------------------------------
+insert into public.branches (id, name) values
+  (0, 'Sucursal Hidalgo'), (1, 'Sucursal Morelos'), (2, 'Sucursal Fuentes')
+on conflict (id) do nothing;
+
+insert into public.tables (branch_id, table_no)
+select b.id, n from public.branches b, generate_series(1, b.table_count) n
+on conflict do nothing;
+
+-- ---------------------------------------------------------------------
+-- Funciones internas
+-- ---------------------------------------------------------------------
+-- Zona horaria de Reynosa (frontera: sigue el horario de verano de EE. UU.)
+create or replace function private.tz() returns text language sql immutable as $$ select 'America/Matamoros' $$;
+
+create or replace function private.me()
+returns public.sessions language sql stable security definer set search_path = '' as $$
+  select s.* from public.sessions s where s.uid = auth.uid() and s.expires_at > now()
+$$;
+
+create or replace function private.my_role() returns text
+language sql stable security definer set search_path = '' as $$ select (private.me()).role $$;
+
+create or replace function private.rank(r text) returns int language sql immutable as $$
+  select case r when 'mesero' then 1 when 'cajero' then 2 when 'gerente' then 3 when 'dueno' then 4 else 0 end
+$$;
+
+-- ¿Puede este dispositivo ver la sucursal b (y la mesa t, si es tablet)?
+create or replace function private.can_see(b smallint, t smallint) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select case
+      when s.role = 'dueno' then true
+      when s.role = 'mesa'  then s.branch_id = b and s.table_no = t
+      else s.branch_id = b end
+    from public.sessions s where s.uid = auth.uid() and s.expires_at > now()), false)
+$$;
+
+create or replace function private.is_staff_of(b smallint, min_role text default 'mesero') returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select private.rank(s.role) >= private.rank(min_role)
+                          and (s.role = 'dueno' or s.branch_id = b)
+    from public.sessions s where s.uid = auth.uid() and s.expires_at > now()), false)
+$$;
+
+-- La mesa solo ve su visita actual; el personal ve todas las de su sucursal.
+create or replace function private.can_see_visit(v uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.visits x
+    where x.id = v and (
+      private.is_staff_of(x.branch_id)
+      or (private.can_see(x.branch_id, x.table_no)
+          and exists (select 1 from public.tables t where t.visit_id = x.id))))
+$$;
+
+create or replace function private.audit(p_action text, p_entity text, p_id text, p_branch smallint, p_data jsonb default null)
+returns void language sql security definer set search_path = '' as $$
+  insert into public.audit_log (uid, role, branch_id, action, entity, entity_id, data)
+  values (auth.uid(), private.my_role(), p_branch, p_action, p_entity, p_id, p_data)
+$$;
+
+-- Devuelve la sesión o lanza error si no tiene el rol mínimo en la sucursal.
+create or replace function private.require_staff(b smallint, min_role text) returns public.sessions
+language plpgsql stable security definer set search_path = '' as $$
+declare s public.sessions;
+begin
+  s := private.me();
+  if s.uid is null then raise exception 'sin_sesion' using errcode = '28000'; end if;
+  if not private.is_staff_of(b, min_role) then raise exception 'sin_permiso' using errcode = '42501'; end if;
+  return s;
+end $$;
+
+create or replace function private.require_mesa() returns public.sessions
+language plpgsql stable security definer set search_path = '' as $$
+declare s public.sessions;
+begin
+  s := private.me();
+  if s.uid is null then raise exception 'sin_sesion' using errcode = '28000'; end if;
+  if s.role <> 'mesa' then raise exception 'solo_mesa' using errcode = '42501'; end if;
+  return s;
+end $$;
+
+-- Freno contra adivinar PIN: 5 fallos por dispositivo o 30 por rol y
+-- sucursal en 10 minutos bloquean temporalmente.
+create or replace function private.too_many_attempts(p_scope text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select (select count(*) from public.pin_attempts
+           where uid = auth.uid() and not ok and at > now() - interval '10 minutes') >= 5
+      or (select count(*) from public.pin_attempts
+           where scope = p_scope and not ok and at > now() - interval '10 minutes') >= 30
+$$;
+
+create or replace function private.check_pin(p_branch smallint, p_role text, p_pin text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.role_pins r
+    where r.role = p_role
+      and r.branch_id is not distinct from (case when p_role = 'dueno' then null else p_branch end)
+      and r.pin_hash = extensions.crypt(p_pin, r.pin_hash))
+$$;
+
+-- Para el dueño/administrador desde el SQL Editor (no se expone por la API).
+create or replace function private.admin_set_pin(p_branch smallint, p_role text, p_pin text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if p_pin !~ '^[0-9]{4,8}$' then raise exception 'El PIN debe tener de 4 a 8 dígitos'; end if;
+  if p_role = 'dueno' then p_branch := null; end if;
+  delete from public.role_pins where role = p_role and branch_id is not distinct from p_branch;
+  insert into public.role_pins (branch_id, role, pin_hash)
+  values (p_branch, p_role, extensions.crypt(p_pin, extensions.gen_salt('bf', 8)));
+end $$;
+
+-- Totales de una visita calculados en el servidor.
+create or replace function private.visit_totals(v uuid, out subtotal numeric, out tip numeric, out total numeric)
+language sql stable security definer set search_path = '' as $$
+  with s as (
+    select coalesce(sum((i.unit_price + i.extra) * i.qty), 0)::numeric(10,2) as sub
+    from public.order_items i join public.orders o on o.id = i.order_id
+    where o.visit_id = v and o.status <> 'cancelado')
+  select s.sub, round(s.sub * x.tip_pct / 100.0, 2), s.sub + round(s.sub * x.tip_pct / 100.0, 2)
+  from s, public.visits x where x.id = v
+$$;
+
+-- Abre una visita en la mesa si está libre. Devuelve el id de la visita.
+create or replace function private.ensure_open(b smallint, t smallint) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare tb public.tables; v uuid;
+begin
+  select * into tb from public.tables where branch_id = b and table_no = t for update;
+  if not found then raise exception 'mesa_inexistente'; end if;
+  if tb.status = 'libre' then
+    insert into public.visits (branch_id, table_no) values (b, t) returning id into v;
+    update public.tables set status = 'ocupada', visit_id = v where branch_id = b and table_no = t;
+    perform private.audit('abrir_mesa', 'visit', v::text, b, jsonb_build_object('mesa', t));
+    return v;
+  end if;
+  return tb.visit_id;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Funciones públicas (RPC): acceso
+-- ---------------------------------------------------------------------
+-- Personal y dueño: PIN + rol + sucursal. Responde {ok, role, branch} o {ok:false, error}.
+create or replace function public.login_pin(p_branch smallint, p_role text, p_pin text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare scope text := 'login:' || coalesce(p_branch::text, '-') || ':' || p_role; ok boolean;
+begin
+  if auth.uid() is null then return jsonb_build_object('ok', false, 'error', 'sin_sesion'); end if;
+  if p_role not in ('mesero','cajero','gerente','dueno') then
+    return jsonb_build_object('ok', false, 'error', 'rol_invalido'); end if;
+  if p_role = 'dueno' then p_branch := null;
+  elsif not exists (select 1 from public.branches where id = p_branch) then
+    return jsonb_build_object('ok', false, 'error', 'sucursal_invalida'); end if;
+  if private.too_many_attempts(scope) then
+    return jsonb_build_object('ok', false, 'error', 'bloqueado'); end if;
+
+  ok := private.check_pin(p_branch, p_role, coalesce(p_pin, ''));
+  insert into public.pin_attempts (uid, scope, ok) values (auth.uid(), scope, ok);
+  if not ok then return jsonb_build_object('ok', false, 'error', 'pin'); end if;
+
+  insert into public.sessions (uid, branch_id, role, table_no, expires_at)
+  values (auth.uid(), p_branch, p_role, null,
+          now() + case when p_role = 'dueno' then interval '30 days' else interval '16 hours' end)
+  on conflict (uid) do update set branch_id = excluded.branch_id, role = excluded.role,
+    table_no = null, created_at = now(), expires_at = excluded.expires_at;
+  perform private.audit('login', 'session', auth.uid()::text, p_branch, jsonb_build_object('rol', p_role));
+  return jsonb_build_object('ok', true, 'role', p_role, 'branch', p_branch);
+end $$;
+
+-- Vincular una tablet a una mesa: requiere PIN de gerente de la sucursal (o del dueño).
+create or replace function public.pair_table(p_branch smallint, p_table smallint, p_pin text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare scope text := 'pair:' || p_branch; ok boolean;
+begin
+  if auth.uid() is null then return jsonb_build_object('ok', false, 'error', 'sin_sesion'); end if;
+  if not exists (select 1 from public.tables where branch_id = p_branch and table_no = p_table) then
+    return jsonb_build_object('ok', false, 'error', 'mesa_invalida'); end if;
+  if private.too_many_attempts(scope) then
+    return jsonb_build_object('ok', false, 'error', 'bloqueado'); end if;
+
+  ok := private.check_pin(p_branch, 'gerente', coalesce(p_pin, ''))
+        or private.check_pin(null, 'dueno', coalesce(p_pin, ''));
+  insert into public.pin_attempts (uid, scope, ok) values (auth.uid(), scope, ok);
+  if not ok then return jsonb_build_object('ok', false, 'error', 'pin'); end if;
+
+  insert into public.sessions (uid, branch_id, role, table_no, expires_at)
+  values (auth.uid(), p_branch, 'mesa', p_table, now() + interval '365 days')
+  on conflict (uid) do update set branch_id = excluded.branch_id, role = 'mesa',
+    table_no = excluded.table_no, created_at = now(), expires_at = excluded.expires_at;
+  perform private.audit('vincular_tablet', 'session', auth.uid()::text, p_branch, jsonb_build_object('mesa', p_table));
+  return jsonb_build_object('ok', true, 'role', 'mesa', 'branch', p_branch, 'table', p_table);
+end $$;
+
+create or replace function public.logout() returns void
+language plpgsql security definer set search_path = '' as $$
+declare s public.sessions := private.me();
+begin
+  if s.uid is not null then perform private.audit('logout', 'session', s.uid::text, s.branch_id); end if;
+  delete from public.sessions where uid = auth.uid();
+end $$;
+
+-- Gerente cambia PIN de mesero/cajero/gerente de su sucursal; el dueño, cualquiera.
+create or replace function public.set_pin(p_branch smallint, p_role text, p_pin text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare s public.sessions := private.me();
+begin
+  if s.uid is null then raise exception 'sin_sesion' using errcode = '28000'; end if;
+  if p_role = 'dueno' then p_branch := null; end if;
+  if not (s.role = 'dueno' or (s.role = 'gerente' and s.branch_id = p_branch and p_role <> 'dueno')) then
+    raise exception 'sin_permiso' using errcode = '42501'; end if;
+  perform private.admin_set_pin(p_branch, p_role, p_pin);
+  -- cierra las sesiones abiertas con el PIN anterior (menos la propia)
+  delete from public.sessions where role = p_role and branch_id is not distinct from p_branch and uid <> s.uid;
+  perform private.audit('cambiar_pin', 'role_pin', p_role, p_branch);
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Funciones públicas (RPC): tablet de mesa
+-- ---------------------------------------------------------------------
+create or replace function public.open_table() returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare s public.sessions := private.require_mesa();
+begin
+  return private.ensure_open(s.branch_id, s.table_no);
+end $$;
+
+-- p_items: [{pid, qty, opts:[texto], note}]. Precio y extras los pone el servidor.
+-- La mesa omite p_branch/p_table; el personal los indica (pedido capturado en panel).
+create or replace function public.place_order(p_order_id uuid, p_items jsonb,
+                                              p_branch smallint default null, p_table smallint default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare s public.sessions := private.me(); b smallint; t smallint; v uuid; st text; it jsonb;
+        m public.menu_items; q int; o jsonb; ex numeric; src text;
+begin
+  if s.uid is null then raise exception 'sin_sesion' using errcode = '28000'; end if;
+  if exists (select 1 from public.orders where id = p_order_id) then   -- reenvío: no duplica
+    return jsonb_build_object('ok', true, 'id', p_order_id, 'duplicado', true);
+  end if;
+  if s.role = 'mesa' then
+    if (p_branch is not null and p_branch <> s.branch_id) or (p_table is not null and p_table <> s.table_no) then
+      raise exception 'sin_permiso' using errcode = '42501'; end if;
+    b := s.branch_id; t := s.table_no; src := 'mesa';
+  else
+    b := p_branch; t := p_table; src := 'personal';
+    perform private.require_staff(b, 'mesero');
+  end if;
+  if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) not between 1 and 50 then
+    raise exception 'pedido_vacio_o_muy_grande'; end if;
+
+  v := private.ensure_open(b, t);
+  select status into st from public.tables where branch_id = b and table_no = t for update;
+  if st not in ('ocupada') then raise exception 'mesa_en_cobro' using hint = st; end if;
+
+  insert into public.orders (id, visit_id, branch_id, table_no, source, created_by)
+  values (p_order_id, v, b, t, src, s.uid);
+
+  for it in select * from jsonb_array_elements(p_items) loop
+    select * into m from public.menu_items where id = it->>'pid' and active;
+    if not found then raise exception 'producto_invalido' using hint = coalesce(it->>'pid', '?'); end if;
+    if exists (select 1 from public.sold_out where branch_id = b and product_id = m.id) then
+      raise exception 'producto_agotado' using hint = m.name; end if;
+    q := coalesce((it->>'qty')::int, 1);
+    if q not between 1 and 50 then raise exception 'cantidad_invalida'; end if;
+    o := coalesce(it->'opts', '[]'::jsonb);
+    if jsonb_typeof(o) <> 'array' or jsonb_array_length(o) > 10
+       or exists (select 1 from jsonb_array_elements(o) e where jsonb_typeof(e) <> 'string' or length(e #>> '{}') > 60) then
+      raise exception 'opciones_invalidas'; end if;
+    select coalesce(sum(x.price), 0) into ex from public.menu_extras x
+      where x.name in (select e #>> '{}' from jsonb_array_elements(o) e);
+    insert into public.order_items (order_id, branch_id, product_id, name, cat, unit_price, extra, qty, opts, note)
+    values (p_order_id, b, m.id, m.name, m.cat, m.price, ex, q, o, left(coalesce(it->>'note', ''), 200));
+  end loop;
+
+  perform private.audit('crear_pedido', 'order', p_order_id::text, b,
+                        jsonb_build_object('mesa', t, 'items', jsonb_array_length(p_items), 'origen', src));
+  return jsonb_build_object('ok', true, 'id', p_order_id);
+end $$;
+
+create or replace function public.call_waiter(p_call_id uuid, p_reason text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare s public.sessions := private.require_mesa(); v uuid;
+begin
+  if exists (select 1 from public.calls where id = p_call_id) then
+    return jsonb_build_object('ok', true, 'duplicado', true); end if;
+  select visit_id into v from public.tables where branch_id = s.branch_id and table_no = s.table_no;
+  if v is null then v := private.ensure_open(s.branch_id, s.table_no); end if;
+  insert into public.calls (id, visit_id, branch_id, table_no, reason)
+  values (p_call_id, v, s.branch_id, s.table_no, left(coalesce(p_reason, 'Llamar al mesero'), 80));
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.set_tip(p_pct smallint) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare s public.sessions := private.require_mesa(); v public.visits;
+begin
+  select x.* into v from public.visits x join public.tables t on t.visit_id = x.id
+   where t.branch_id = s.branch_id and t.table_no = s.table_no for update of x;
+  if not found then raise exception 'mesa_libre'; end if;
+  if v.tip_locked then raise exception 'propina_fija'; end if;
+  if p_pct not between 0 and 100 then raise exception 'propina_invalida'; end if;
+  update public.visits set tip_pct = p_pct where id = v.id;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Pedir la cuenta: solo si todos los pedidos están entregados. Fija la propina.
+create or replace function public.request_bill(p_method text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare s public.sessions := private.require_mesa(); tb public.tables;
+begin
+  select * into tb from public.tables where branch_id = s.branch_id and table_no = s.table_no for update;
+  if tb.status <> 'ocupada' then raise exception 'estado_invalido' using hint = tb.status; end if;
+  if p_method not in ('Efectivo','Tarjeta','Mixto','Dividir cuenta') then raise exception 'metodo_invalido'; end if;
+  if not exists (select 1 from public.orders where visit_id = tb.visit_id and status <> 'cancelado') then
+    raise exception 'sin_pedidos'; end if;
+  if exists (select 1 from public.orders where visit_id = tb.visit_id and status not in ('entregado','cancelado')) then
+    raise exception 'pedidos_pendientes'; end if;
+  update public.visits set method = p_method, tip_locked = true, bill_at = now() where id = tb.visit_id;
+  update public.tables set status = 'cuenta' where branch_id = tb.branch_id and table_no = tb.table_no;
+  perform private.audit('pedir_cuenta', 'visit', tb.visit_id::text, tb.branch_id, jsonb_build_object('metodo', p_method));
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Regresar al menú desde "cuenta" (la propina sigue fija).
+create or replace function public.back_to_menu() returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare s public.sessions := private.require_mesa(); tb public.tables;
+begin
+  select * into tb from public.tables where branch_id = s.branch_id and table_no = s.table_no for update;
+  if tb.status <> 'cuenta' then raise exception 'estado_invalido' using hint = tb.status; end if;
+  update public.visits set method = null where id = tb.visit_id;
+  update public.tables set status = 'ocupada' where branch_id = tb.branch_id and table_no = tb.table_no;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- La tablet escribe el código que le dio el personal para quedar libre.
+create or replace function public.close_table(p_code text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare s public.sessions := private.require_mesa(); tb public.tables; ok boolean;
+        scope text := 'close:' || s.branch_id || ':' || s.table_no;
+begin
+  if private.too_many_attempts(scope) then return jsonb_build_object('ok', false, 'error', 'bloqueado'); end if;
+  select * into tb from public.tables where branch_id = s.branch_id and table_no = s.table_no for update;
+  if tb.status <> 'pagada' then return jsonb_build_object('ok', false, 'error', 'no_pagada'); end if;
+  ok := exists (select 1 from public.visit_secrets where visit_id = tb.visit_id and close_code = p_code);
+  insert into public.pin_attempts (uid, scope, ok) values (auth.uid(), scope, ok);
+  if not ok then return jsonb_build_object('ok', false, 'error', 'codigo'); end if;
+  update public.visits set closed_at = now() where id = tb.visit_id;
+  update public.tables set status = 'libre', visit_id = null where branch_id = tb.branch_id and table_no = tb.table_no;
+  perform private.audit('cerrar_mesa', 'visit', tb.visit_id::text, tb.branch_id, jsonb_build_object('mesa', tb.table_no));
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Funciones públicas (RPC): panel del restaurante
+-- ---------------------------------------------------------------------
+-- Mesero+: nuevo/preparando/listo/entregado. Cancelar: gerente+.
+create or replace function public.set_order_status(p_order_id uuid, p_status text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare o public.orders;
+begin
+  select * into o from public.orders where id = p_order_id for update;
+  if not found then raise exception 'pedido_inexistente'; end if;
+  perform private.require_staff(o.branch_id, case when p_status = 'cancelado' then 'gerente' else 'mesero' end);
+  if p_status not in ('nuevo','preparando','listo','entregado','cancelado') then raise exception 'estado_invalido'; end if;
+  if o.status = 'cancelado' then raise exception 'pedido_cancelado'; end if;
+  if exists (select 1 from public.tables t where t.visit_id = o.visit_id and t.status = 'pagada') then
+    raise exception 'mesa_pagada'; end if;
+  update public.orders set status = p_status, updated_at = now() where id = p_order_id;
+  perform private.audit('estado_pedido', 'order', p_order_id::text, o.branch_id,
+                        jsonb_build_object('de', o.status, 'a', p_status));
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.attend_call(p_call_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare c public.calls;
+begin
+  select * into c from public.calls where id = p_call_id for update;
+  if not found then raise exception 'llamado_inexistente'; end if;
+  perform private.require_staff(c.branch_id, 'mesero');
+  update public.calls set attended_at = coalesce(attended_at, now()), attended_by = auth.uid() where id = p_call_id;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Cajero+: confirma el pago completo. Totales del servidor; genera código de cierre.
+-- p_payments opcional: [{method, amount}] para mixto o dividido.
+create or replace function public.confirm_paid(p_branch smallint, p_table smallint, p_payments jsonb default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare tb public.tables; tot record; code text; p jsonb; m text;
+begin
+  perform private.require_staff(p_branch, 'cajero');
+  select * into tb from public.tables where branch_id = p_branch and table_no = p_table for update;
+  if tb.status not in ('ocupada','cuenta') then raise exception 'estado_invalido' using hint = tb.status; end if;
+  if not exists (select 1 from public.orders where visit_id = tb.visit_id and status <> 'cancelado') then
+    raise exception 'sin_pedidos'; end if;
+  update public.visits set tip_locked = true where id = tb.visit_id;
+  select * into tot from private.visit_totals(tb.visit_id);
+  code := lpad((1000 + floor(random() * 9000))::int::text, 4, '0');
+  update public.visits set paid_at = now(), subtotal = tot.subtotal, tip = tot.tip, total = tot.total
+   where id = tb.visit_id returning method into m;
+  insert into public.visit_secrets (visit_id, branch_id, close_code) values (tb.visit_id, p_branch, code)
+  on conflict (visit_id) do update set close_code = excluded.close_code;
+  if p_payments is not null and jsonb_typeof(p_payments) = 'array' and jsonb_array_length(p_payments) > 0 then
+    for p in select * from jsonb_array_elements(p_payments) loop
+      insert into public.payments (visit_id, branch_id, method, amount, created_by)
+      values (tb.visit_id, p_branch, left(p->>'method', 30), (p->>'amount')::numeric, auth.uid());
+    end loop;
+  else
+    insert into public.payments (visit_id, branch_id, method, amount, created_by)
+    values (tb.visit_id, p_branch, coalesce(m, 'Efectivo'), tot.total, auth.uid());
+  end if;
+  update public.calls set attended_at = now(), attended_by = auth.uid()
+   where visit_id = tb.visit_id and attended_at is null;
+  update public.tables set status = 'pagada' where branch_id = p_branch and table_no = p_table;
+  perform private.audit('confirmar_pago', 'visit', tb.visit_id::text, p_branch,
+                        jsonb_build_object('mesa', p_table, 'total', tot.total, 'propina', tot.tip));
+  return jsonb_build_object('ok', true, 'close_code', code, 'total', tot.total);
+end $$;
+
+-- Liberar sin código. Si estaba pagada: cualquier personal. Si no: cajero+ (se cancela la visita).
+create or replace function public.release_table(p_branch smallint, p_table smallint) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare tb public.tables;
+begin
+  select * into tb from public.tables where branch_id = p_branch and table_no = p_table for update;
+  if not found then raise exception 'mesa_inexistente'; end if;
+  if tb.status = 'libre' then return jsonb_build_object('ok', true); end if;
+  perform private.require_staff(p_branch, case when tb.status = 'pagada' then 'mesero' else 'cajero' end);
+  update public.visits set closed_at = now(), cancelled = (tb.status <> 'pagada') where id = tb.visit_id;
+  update public.tables set status = 'libre', visit_id = null where branch_id = p_branch and table_no = p_table;
+  perform private.audit(case when tb.status = 'pagada' then 'cerrar_mesa' else 'cancelar_mesa' end,
+                        'visit', tb.visit_id::text, p_branch, jsonb_build_object('mesa', p_table, 'estado', tb.status));
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.set_sold_out(p_branch smallint, p_product text, p_off boolean) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.require_staff(p_branch, 'mesero');
+  if p_off then
+    insert into public.sold_out (branch_id, product_id) values (p_branch, p_product) on conflict do nothing;
+  else
+    delete from public.sold_out where branch_id = p_branch and product_id = p_product;
+  end if;
+  perform private.audit(case when p_off then 'agotar' else 'reactivar' end, 'menu_item', p_product, p_branch);
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Estado completo visible para este dispositivo (una sola llamada).
+-- La app lo pide al iniciar y cada vez que el tiempo real avisa un cambio.
+-- ---------------------------------------------------------------------
+create or replace function public.get_state() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare s public.sessions := private.me(); staff boolean; res jsonb;
+begin
+  if s.uid is null then return jsonb_build_object('session', null); end if;
+  staff := s.role <> 'mesa';
+  select jsonb_build_object(
+    'now', now(),
+    'session', jsonb_build_object('role', s.role, 'branch', s.branch_id, 'table', s.table_no, 'expires_at', s.expires_at),
+    'tables', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'branch', t.branch_id, 'table', t.table_no, 'status', t.status, 'visit_id', t.visit_id,
+        'opened_at', v.opened_at, 'tip_pct', v.tip_pct, 'tip_locked', v.tip_locked,
+        'method', v.method, 'bill_at', v.bill_at, 'paid_at', v.paid_at,
+        'close_code', case when staff then (select vs.close_code from public.visit_secrets vs where vs.visit_id = v.id) end,
+        'orders', coalesce((
+          select jsonb_agg(jsonb_build_object(
+            'id', o.id, 'time', o.created_at, 'status', o.status, 'source', o.source,
+            'items', coalesce((select jsonb_agg(jsonb_build_object(
+                'pid', i.product_id, 'name', i.name, 'cat', i.cat, 'price', i.unit_price,
+                'extra', i.extra, 'qty', i.qty, 'opts', i.opts, 'note', i.note) order by i.id)
+              from public.order_items i where i.order_id = o.id), '[]'::jsonb)) order by o.created_at)
+          from public.orders o where o.visit_id = v.id), '[]'::jsonb),
+        'calls', coalesce((
+          select jsonb_agg(jsonb_build_object('id', c.id, 'time', c.created_at, 'reason', c.reason) order by c.created_at)
+          from public.calls c where c.visit_id = v.id and c.attended_at is null), '[]'::jsonb)
+      ) order by t.branch_id, t.table_no)
+      from public.tables t left join public.visits v on v.id = t.visit_id
+      where private.can_see(t.branch_id, t.table_no)), '[]'::jsonb),
+    'sold_out', coalesce((select jsonb_agg(jsonb_build_object('branch', so.branch_id, 'pid', so.product_id))
+      from public.sold_out so where s.role = 'dueno' or so.branch_id = s.branch_id), '[]'::jsonb),
+    'sales', case when private.rank(s.role) >= 2 then coalesce((
+      select jsonb_object_agg(b.id, jsonb_build_object(
+        'total',   coalesce((select sum(x.subtotal) from public.visits x where x.branch_id = b.id and not x.cancelled
+                              and (x.paid_at at time zone private.tz())::date = (now() at time zone private.tz())::date), 0),
+        'tips',    coalesce((select sum(x.tip) from public.visits x where x.branch_id = b.id and not x.cancelled
+                              and (x.paid_at at time zone private.tz())::date = (now() at time zone private.tz())::date), 0),
+        'tickets', (select count(*) from public.visits x where x.branch_id = b.id and not x.cancelled
+                              and (x.paid_at at time zone private.tz())::date = (now() at time zone private.tz())::date),
+        'desserts', coalesce((select sum(i.qty) from public.order_items i join public.orders o on o.id = i.order_id
+                              join public.visits x on x.id = o.visit_id
+                              where x.branch_id = b.id and not x.cancelled and o.status <> 'cancelado' and i.cat = 'postres'
+                              and (x.paid_at at time zone private.tz())::date = (now() at time zone private.tz())::date), 0)))
+      from public.branches b where s.role = 'dueno' or b.id = s.branch_id), '{}'::jsonb) end
+  ) into res;
+  return res;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Seguridad de filas (RLS): solo lectura, y solo lo que le toca a cada uno.
+-- Sin políticas de escritura: las tablas solo cambian por las funciones.
+-- ---------------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['branches','menu_items','menu_extras','sold_out','visits','tables','visit_secrets',
+                           'orders','order_items','calls','payments','role_pins','sessions','pin_attempts','audit_log']
+  loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke insert, update, delete, truncate on public.%I from anon, authenticated', t);
+  end loop;
+end $$;
+
+drop policy if exists r on public.branches;      create policy r on public.branches      for select to authenticated using (true);
+drop policy if exists r on public.menu_items;    create policy r on public.menu_items    for select to authenticated using (true);
+drop policy if exists r on public.menu_extras;   create policy r on public.menu_extras   for select to authenticated using (true);
+drop policy if exists r on public.sold_out;      create policy r on public.sold_out      for select to authenticated
+  using (private.can_see(branch_id, null) or private.my_role() = 'mesa' and (private.me()).branch_id = branch_id);
+drop policy if exists r on public.tables;        create policy r on public.tables        for select to authenticated using (private.can_see(branch_id, table_no));
+drop policy if exists r on public.visits;        create policy r on public.visits        for select to authenticated using (private.can_see_visit(id));
+drop policy if exists r on public.visit_secrets; create policy r on public.visit_secrets for select to authenticated using (private.is_staff_of(branch_id));
+drop policy if exists r on public.orders;        create policy r on public.orders        for select to authenticated using (private.can_see_visit(visit_id));
+drop policy if exists r on public.order_items;   create policy r on public.order_items   for select to authenticated
+  using (exists (select 1 from public.orders o where o.id = order_id and private.can_see_visit(o.visit_id)));
+drop policy if exists r on public.calls;         create policy r on public.calls         for select to authenticated using (private.can_see_visit(visit_id));
+drop policy if exists r on public.payments;      create policy r on public.payments      for select to authenticated using (private.is_staff_of(branch_id, 'cajero'));
+drop policy if exists r on public.sessions;      create policy r on public.sessions      for select to authenticated using (uid = auth.uid());
+drop policy if exists r on public.audit_log;     create policy r on public.audit_log     for select to authenticated using (private.is_staff_of(branch_id, 'gerente'));
+-- role_pins y pin_attempts: sin políticas = nadie los lee por la API.
+
+-- Las funciones internas las usan las políticas: el rol autenticado debe poder ejecutarlas.
+grant usage on schema private to authenticated;
+revoke execute on all functions in schema private from public, anon, authenticated;
+grant execute on function private.me(), private.my_role(), private.rank(text), private.can_see(smallint, smallint),
+  private.is_staff_of(smallint, text), private.can_see_visit(uuid) to authenticated;
+
+-- RPC: solo usuarios con sesión de Supabase (anónima incluida), nunca "anon" sin sesión.
+do $$
+declare f text;
+begin
+  foreach f in array array['login_pin(smallint,text,text)','pair_table(smallint,smallint,text)','logout()',
+    'set_pin(smallint,text,text)','open_table()','place_order(uuid,jsonb,smallint,smallint)',
+    'call_waiter(uuid,text)','set_tip(smallint)','request_bill(text)','back_to_menu()','close_table(text)',
+    'set_order_status(uuid,text)','attend_call(uuid)','confirm_paid(smallint,smallint,jsonb)',
+    'release_table(smallint,smallint)','set_sold_out(smallint,text,boolean)','get_state()']
+  loop
+    execute format('revoke execute on function public.%s from public, anon', f);
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Tiempo real: avisar cambios de estas tablas (respetando RLS).
+-- ---------------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['tables','visits','orders','calls','sold_out','visit_secrets'] loop
+    if not exists (select 1 from pg_publication_tables
+                   where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
