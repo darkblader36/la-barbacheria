@@ -2,11 +2,12 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#16120f">
 <title>La Barbacheria · Menú digital</title>
+<meta name="claude:search" content="Demo de menú digital para tablets de mesa de un restaurante de boneless, alitas y hamburguesas. El cliente explora el menú con fotos, personaliza platillos, envía pedidos a cocina, pide la cuenta con propina y el restaurante los ve en un panel. Diseño claro tipo apps de comida a domicilio (Rappi, DiDi Food).">
 <style>
 :root{
   --bg:#f5f5f7;--panel:#fff;--panel2:#f1f1f4;--line:#e8e8ec;--txt:#1c1c1e;--mut:#75757f;
@@ -275,6 +276,8 @@ textarea:focus{border-color:var(--red)}
 <button id="demoSwitch" class="hide" onclick="demoToggle()"></button>
 
 <script>
+const _mem={};const _st=k=>{try{const s=window[k];s.setItem("_t","1");s.removeItem("_t");return s}catch(e){return {getItem:x=>_mem[k+x]??null,setItem:(x,v)=>{_mem[k+x]=String(v)},removeItem:x=>{delete _mem[k+x]}}}};
+const LS=_st("localStorage"),SS=_st("sessionStorage");
 /* =========================================================
    DATOS DEL DEMO (precios ilustrativos, se ajustan con el restaurante)
    ========================================================= */
@@ -344,7 +347,7 @@ const KEY = "lb_demo_v1";
 const bc = ("BroadcastChannel" in window) ? new BroadcastChannel("lb") : null;
 function blankTable(){return {status:"libre",orders:[],tipPct:10,method:null,calls:[],closeCode:null,openedAt:null,paidTotal:0}}
 function load(){
-  let s; try{s=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+  let s; try{s=JSON.parse(LS.getItem(KEY))}catch(e){}
   if(!s) s={};
   s.branches = s.branches||{};
   s.off = s.off||{};
@@ -357,14 +360,14 @@ function load(){
   return s;
 }
 let S = load();
-function save(){localStorage.setItem(KEY,JSON.stringify(S)); bc&&bc.postMessage("u"); render();}
+function save(){LS.setItem(KEY,JSON.stringify(S)); bc&&bc.postMessage("u"); render();}
 function sync(){const before=JSON.stringify(S);S=load(); if(JSON.stringify(S)!==before){onRemoteChange(); render();}}
 window.addEventListener("storage",e=>{if(e.key===KEY)sync()});
 bc&&(bc.onmessage=sync);
 
 /* sesión local de este dispositivo (sessionStorage: cada pestaña puede ser un rol distinto) */
-const L = JSON.parse(sessionStorage.getItem("lb_local")||"null")||{role:null,branch:0,table:1,demo:true,cart:[],view:"welcome"};
-function saveL(){sessionStorage.setItem("lb_local",JSON.stringify(L))}
+const L = JSON.parse(SS.getItem("lb_local")||"null")||{role:null,branch:0,table:1,demo:true,cart:[],view:"welcome"};
+function saveL(){SS.setItem("lb_local",JSON.stringify(L))}
 const T = ()=>S.branches[L.branch][L.table];
 const fmt = n=>"$"+n.toLocaleString("es-MX",{minimumFractionDigits:0,maximumFractionDigits:2});
 const $ = id=>document.getElementById(id);
@@ -400,7 +403,7 @@ function renderSetup(){
 function startRole(r){L.role=r;L.demo=$("demoChk").checked;saveL();tryFullscreen();render()}
 function goSetup(){askPin(()=>{L.role=null;saveL();render()})}
 function demoToggle(){L.role=L.role==="staff"?"mesa":"staff";saveL();closeModal();render()}
-function tryFullscreen(){const d=document.documentElement;(d.requestFullscreen||d.webkitRequestFullscreen||function(){}).call(d)}
+function tryFullscreen(){try{const d=document.documentElement;const r=(d.requestFullscreen||d.webkitRequestFullscreen||function(){}).call(d);r&&r.catch&&r.catch(()=>{})}catch(e){}}
 
 /* PIN del personal */
 function askPin(ok,title){
@@ -551,7 +554,18 @@ function openAccount(){
   <div class="mf"><button class="btn" onclick="closeModal()">Seguir pidiendo</button><button class="btn pri big" style="flex:1" ${t.orders.length?"":"disabled"} onclick="requestBill()">Pedir la cuenta</button></div></div>`);
 }
 function setTip(p){T().tipPct=p;save();openAccount()}
-function customTip(){const v=prompt("Porcentaje de propina (ej. 12):");if(v===null)return;const n=Math.min(100,Math.max(0,parseFloat(v)||0));setTip(n)}
+function customTip(){
+  let v="";
+  const draw=()=>{const e=$("tipVal");if(e)e.textContent=(v||"0")+"%"};
+  modal(`<div class="modal" id="tipBox"><div class="mh"><h3>Otra propina</h3><button class="x" onclick="${L.role==="mesa"&&T().status==="cuenta"?"closeModal()":"openAccount()"}">✕</button></div>
+  <div class="mb center"><div class="closecode" id="tipVal" style="font-size:54px;letter-spacing:0">0%</div><div class="keypad">${[1,2,3,4,5,6,7,8,9,"⌫",0,"✓"].map(k=>`<button data-k="${k}">${k}</button>`).join("")}</div></div></div>`);
+  document.querySelectorAll("#tipBox .keypad button").forEach(b=>b.onclick=()=>{
+    const k=b.dataset.k;
+    if(k==="⌫")v=v.slice(0,-1);else if(k==="✓"){const n=Math.min(100,parseInt(v||"0"));T().tipPct=n;closeModal();save();return}else if(v.length<3)v+=k;
+    draw();
+  });
+}
+function ask(msg,yes){modal(`<div class="modal"><div class="mb center" style="padding:26px 20px 8px"><div class="big-em">❓</div><h3 style="margin:0 0 6px">${msg}</h3></div><div class="mf"><button class="btn" style="flex:1" onclick="closeModal()">Cancelar</button><button class="btn pri" style="flex:1" onclick="closeModal();(${yes})()">Sí, continuar</button></div></div>`)}
 function requestBill(force){
   const t=T();
   if(!force&&!allItems(t).some(i=>i.cat==="postres")&&!S._noDessertUpsell){
@@ -666,7 +680,7 @@ function renderStaff(){
       <div class="stat"><small>Propinas</small><b class="money">${fmt(s.tips)}</b></div>
       <div class="stat"><small>Postres vendidos</small><b>${s.desserts}</b></div>
       <div class="stat"><small>Mesas abiertas</small><b>${open.length} · ${fmt(openTot)}</b></div></div>
-      <button class="btn" onclick="if(confirm('¿Borrar todos los datos del demo?')){localStorage.removeItem(KEY);S=load();save()}">🗑️ Reiniciar datos del demo</button>`;
+      <button class="btn" onclick="ask('¿Borrar todos los datos del demo?',()=>{LS.removeItem(KEY);S=load();save()})">🗑️ Reiniciar datos del demo</button>`;
   }
 }
 function advance(n,oid,st){const o=S.branches[L.branch][n].orders.find(x=>x.id===oid);o.status=st;save()}
@@ -682,7 +696,7 @@ function tableDetail(n){
   </div>
   <div class="mf">
     ${t.status==="ocupada"||t.status==="cuenta"?`<button class="btn ok big" style="flex:1" ${t.orders.length?"":"disabled"} onclick="confirmPaid(${n})">💰 Confirmar pago completo</button>`:""}
-    ${t.status!=="libre"?`<button class="btn" onclick="if(confirm('¿Liberar la mesa sin código? (cancela la sesión)'))closeTable(${L.branch},${n}),closeModal()">Liberar</button>`:""}
+    ${t.status!=="libre"?`<button class="btn" onclick="ask('¿Liberar la mesa sin código? Se cancela la sesión.',()=>closeTable(${L.branch},${n}))">Liberar</button>`:""}
   </div></div>`);
 }
 function confirmPaid(n){
