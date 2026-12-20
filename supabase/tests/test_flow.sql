@@ -164,11 +164,20 @@ select pg_temp.fails(format('select public.correct_visit(%L,1::smallint,10::smal
 select pg_temp.as_dev('10');
 select pg_temp.ok((public.get_state()#>>'{tables,0,status}') = 'libre', 'la tablet de origen queda libre tras mover');
 select pg_temp.ok((public.visit_moved(:'v_h5'::uuid)->>'table')::int = 10, 'la tablet de origen sabe a qué mesa pasó la cuenta');
+select public.open_table();
+select public.place_order(gen_random_uuid(), '[{"pid":"b1","qty":1}]');
+select pg_temp.ok(public.send_visit(11::smallint,'1111')->>'error' = 'pin', 'pasar la cuenta pide PIN de gerente');
+select pg_temp.ok(public.send_visit(10::smallint,'3333')->>'error' = 'destino_ocupado', 'no se pasa la cuenta a una mesa ocupada');
+select pg_temp.ok((public.send_visit(11::smallint,'3333')->>'ok')::boolean, 'la tablet pasa su cuenta a otra mesa con PIN de gerente');
+select pg_temp.ok((public.get_state()#>>'{tables,0,status}') = 'libre', 'la tablet queda libre tras pasar su cuenta');
+select pg_temp.ok(public.send_visit(12::smallint,'3333')->>'error' = 'sin_cuenta', 'sin cuenta abierta no hay nada que pasar');
+select pg_temp.as_dev('0b');
+select pg_temp.fails($q$select public.send_visit(12::smallint,'3333')$q$, 'el personal no usa la función de la tablet');
 select pg_temp.as_dev('0b');
 select pg_temp.fails(format('select public.correct_visit(%L,0::smallint,11::smallint)', :'v_h5'), 'mesero no puede mover ni corregir cuentas');
 select pg_temp.ok((select count(*) from public.audit_log where action in ('mover_cuenta','reemplazar_tablet')) = 0, 'mesero no ve el registro');
 reset role;
-select pg_temp.ok((select count(*) from public.audit_log where action = 'mover_cuenta') = 6, 'cada movimiento quedó registrado');
+select pg_temp.ok((select count(*) from public.audit_log where action = 'mover_cuenta') = 7, 'cada movimiento quedó registrado');
 
 reset role;
 do $$ begin raise notice 'TODAS LAS PRUEBAS PASARON'; end $$;

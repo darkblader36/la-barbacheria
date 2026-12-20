@@ -100,6 +100,14 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
   await wait(A,()=>document.querySelector('#modalRoot').innerText.includes('Tu cuenta pasó a la mesa 1'));ok(true,'la tablet de la mesa 2 avisa a qué mesa pasó la cuenta');
   ok(await A.evaluate(()=>L.table===2&&T().status==='libre'),'la tablet de la mesa 2 sigue en su mesa, lista para nuevos clientes');
   await wait(B,()=>S.branches[9][1].orders.length===1&&S.branches[9][2].status==='libre');ok(true,'el mesero ve el cambio de mesa en vivo');
+  // la tablet de la mesa 1 pasa la cuenta a la mesa 2 desde el menú del gerente
+  await A.evaluate(()=>closeModal());await D.evaluate(()=>closeModal());
+  ok(await D.evaluate(v=>srvCheckManager(v),PINS.gerente)===true,'mesa 1 abre el menú del gerente');
+  await D.evaluate(()=>showSecretMenu());await D.click('text=Pasar la cuenta a otra mesa');
+  await D.waitForSelector('#modalRoot .tbtn[onclick*="sendVisitAsk(2"]');await D.click('#modalRoot .tbtn[onclick*="sendVisitAsk(2"]');
+  await D.click('text=Sí, continuar');
+  await wait(D,()=>T().status==='libre');ok(true,'la tablet de la mesa 1 pasó su cuenta y quedó libre');
+  await wait(A,()=>T().orders.length===1&&document.querySelector('#modalRoot').innerText.includes('Aquí está tu cuenta'));ok(true,'la tablet de la mesa 2 recibe la cuenta y lo avisa');
   // limpieza: mesas libres y tablets de prueba desvinculadas
   for(const n of [1,2])await C.evaluate(n=>rpc('release_table',{p_branch:9,p_table:n}),n);
   for(const P of [A,D])await P.evaluate(()=>rpc('logout').catch(()=>0));
