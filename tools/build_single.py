@@ -6,5 +6,9 @@ html=open(f"{root}/index.html").read().replace('src="logo.jpg"','src="%s"'%b64(f
 imgs={os.path.basename(f)[:-4]:b64(f) for f in sorted(glob.glob(f"{root}/img/*.jpg"))}
 import json
 html=html.replace("<script>\n","<script>window.IMG=%s;\n"%json.dumps(imgs),1)
+# librería del servidor incluida en el mismo archivo (funciona sin descargar nada más)
+tag='<script src="vendor/supabase.js"></script>'
+assert tag in html
+html=html.replace(tag,"<script>"+open(f"{root}/vendor/supabase.js").read()+"</script>")
 open(f"{root}/dist/la-barbacheria-demo.html","w").write(html)
 print("ok",round(len(html)/1e6,1),"MB")
