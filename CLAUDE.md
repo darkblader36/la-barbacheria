@@ -14,7 +14,7 @@
 - Reglas: "Pedir la cuenta" sólo cuando todos los pedidos están entregados; al pedirla la propina queda fija (tipLocked).
 - Roles: tablet de mesa, panel del restaurante, vista del dueño (ventas por sucursal). Tiempo real entre dispositivos pendiente (backend).
 - Demo en vivo: https://darkblader36.github.io/la-barbacheria/ (GitHub Pages desde main, repo público).
-- PIN anterior: personal 1234. Precios y menú son ilustrativos hasta recibir el menú real.
+- Precios y menú son ilustrativos hasta recibir el menú real.
 - Estilo visual: claro, tipo Rappi/DiDi Food (tarjetas con foto, chips de categoría, barra de carrito).
 - Fotos: Unsplash (ver `img/CREDITS.md`), son de demostración; reemplazar por fotos propias del restaurante.
 - Entorno: sólo se pueden descargar fotos de images.unsplash.com por ID (la búsqueda de Unsplash está bloqueada).
