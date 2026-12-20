@@ -254,6 +254,11 @@ textarea:focus{border-color:var(--red)}
 .sec-title{font-size:20px;margin:18px 2px 8px}
 .closecode{font-size:64px;font-weight:900;letter-spacing:.2em;color:var(--red);text-align:center;margin:10px 0}
 #demoSwitch{position:fixed;right:12px;bottom:92px;z-index:80;background:rgba(28,28,30,.92);color:#fff;border-radius:99px;padding:10px 14px;font-size:13px;font-weight:700;box-shadow:0 4px 14px #0004}
+.seg{display:flex;gap:6px;background:var(--panel2);border-radius:14px;padding:5px;margin:0 0 16px}
+.seg button{flex:1;border:0;border-radius:10px;padding:11px 8px;font:inherit;font-weight:600;background:transparent;color:var(--mut)}
+.seg button.on{background:var(--panel);color:inherit;box-shadow:0 1px 4px rgba(0,0,0,.12)}
+#net{position:fixed;left:10px;bottom:10px;z-index:60;font-size:12px;font-weight:600;padding:4px 10px;border-radius:99px;background:#1f8a4c;color:#fff;opacity:.9;pointer-events:none}
+#net.off{background:#e5322d}
 </style>
 </head>
 <body>
@@ -328,6 +333,8 @@ textarea:focus{border-color:var(--red)}
 
 <div id="modalRoot"></div>
 <button id="demoSwitch" class="hide" onclick="demoToggle()"></button>
+<div id="net" class="hide"></div>
+<script src="vendor/supabase.js"></script>
 
 <script>
 const _mem={};const _st=k=>{try{const s=window[k];s.setItem("_t","1");s.removeItem("_t");return s}catch(e){return {getItem:x=>_mem[k+x]??null,setItem:(x,v)=>{_mem[k+x]=String(v)},removeItem:x=>{delete _mem[k+x]}}}};
@@ -415,14 +422,123 @@ function load(){
   return s;
 }
 let S = load();
-function save(){LS.setItem(KEY,JSON.stringify(S)); bc&&bc.postMessage("u"); render();}
-function sync(){const before=JSON.stringify(S);S=load(); if(JSON.stringify(S)!==before){onRemoteChange(); render();}}
+function save(){if(srv()){render();return} LS.setItem(KEY,JSON.stringify(S)); bc&&bc.postMessage("u"); render();}
+function sync(){if(srv())return;const before=JSON.stringify(S);S=load(); if(JSON.stringify(S)!==before){onRemoteChange(); render();}}
 window.addEventListener("storage",e=>{if(e.key===KEY)sync()});
 bc&&(bc.onmessage=sync);
 
 /* sesión local de este dispositivo (sessionStorage: cada pestaña puede ser un rol distinto) */
 const L = JSON.parse(SS.getItem("lb_local")||"null")||{role:null,branch:0,table:1,demo:true,cart:[],view:"welcome"};
 function saveL(){SS.setItem("lb_local",JSON.stringify(L))}
+
+/* =========================================================
+   SERVIDOR EN TIEMPO REAL (Supabase)
+   Cada dispositivo elige modo "demo" (localStorage, como antes; sus datos
+   no se tocan) o "servidor". La URL y la clave publishable son públicas:
+   la seguridad está en las reglas del servidor (supabase/schema.sql).
+   ========================================================= */
+const SRV_CFG={url:"https://gazwjpfeukceppykpgsm.supabase.co",key:"sb_publishable_P9_Rt3EmRP0hQiWmK6V5JA_lVEXKtgb"};
+const SRV={on:LS.getItem("lb_mode")==="servidor",sb:null,role:null,ch:null,chKey:null,netOk:null};
+const srv=()=>SRV.on;
+const RANK={mesa:0,mesero:1,cajero:2,gerente:3,dueno:4};
+const ROLE_NAME={mesero:"Mesero",cajero:"Cajero",gerente:"Gerente",dueno:"Dueño",mesa:"Tablet de mesa"};
+const canRole=r=>!srv()||RANK[SRV.role]>=RANK[r];
+const ERR={sin_sesion:"La sesión terminó. Entra de nuevo con tu PIN.",sin_permiso:"Tu usuario no tiene permiso para esto.",solo_mesa:"Solo la tablet de la mesa puede hacer esto.",
+  pedidos_pendientes:"Aún hay pedidos sin entregar.",producto_agotado:"Un producto se agotó.",producto_invalido:"Un producto ya no está disponible.",mesa_en_cobro:"La mesa ya pidió la cuenta.",
+  propina_fija:"La propina ya quedó fija.",sin_pedidos:"La mesa no tiene pedidos.",estado_invalido:"La mesa cambió de estado. Intenta de nuevo.",mesa_pagada:"La mesa ya está pagada.",
+  pedido_cancelado:"El pedido fue cancelado.",bloqueado:"Demasiados intentos. Espera 10 minutos.",pin:"PIN incorrecto.",codigo:"Código incorrecto.",no_pagada:"El pago aún no se confirma en el panel del restaurante.",
+  mesa_invalida:"Mesa no válida.",sucursal_invalida:"Sucursal no válida."};
+const isNet=e=>!(e&&e.code)&&/fetch|network|load failed|timeout|conexi/i.test(String(e&&(e.message||e)));
+function errText(e){const m=String(e&&(e.message||e.error||e)||"");const k=Object.keys(ERR).find(k=>m.includes(k));if(k)return ERR[k];
+  if(isNet(e))return "Sin conexión con el servidor. Revisa el internet.";return "Error del servidor: "+m.slice(0,80)}
+const uuid=()=>{try{if(crypto.randomUUID)return crypto.randomUUID()}catch(e){}const b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;
+  const h=[...b].map(x=>x.toString(16).padStart(2,"0")).join("");return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`};
+function srvClient(){
+  if(!SRV.sb){if(!window.supabase)throw new Error("No se pudo cargar la conexión al servidor");
+    SRV.sb=window.supabase.createClient(SRV_CFG.url,SRV_CFG.key,{auth:{storage:LS,storageKey:"lb_srv_auth",persistSession:true,autoRefreshToken:true}})}
+  return SRV.sb;
+}
+async function srvAuth(){const sb=srvClient();const {data}=await sb.auth.getSession();if(data.session)return;const r=await sb.auth.signInAnonymously();if(r.error)throw r.error}
+async function rpc(fn,args){await srvAuth();const {data,error}=await srvClient().rpc(fn,args||{});if(error)throw error;return data}
+/* acción en el servidor: avisa el error con un mensaje claro y siempre vuelve a leer el estado */
+async function act(fn,args){try{return await rpc(fn,args)}catch(e){toast(errText(e),"#e5322d");return null}finally{await srvRefresh()}}
+function setNet(ok){SRV.netOk=ok;const n=$("net");if(!n)return;n.classList.toggle("hide",!srv()||!L.role);n.classList.toggle("off",!ok);
+  n.textContent=ok?"● En línea":"● Sin conexión"+((L.outbox||[]).length?` · ${L.outbox.length} pedido(s) por enviar`:"")}
+const msOf=x=>x?Date.parse(x):null;
+/* convierte get_state() del servidor a la misma forma que usa la demo */
+function srvApply(st){
+  const s={branches:{},off:{},sales:{}};
+  const ensure=i=>{if(!s.branches[i]){s.branches[i]={};for(let t=1;t<=TABLES;t++)s.branches[i][t]=blankTable();s.sales[i]={total:0,tickets:0,tips:0,desserts:0}}return s.branches[i]};
+  BRANCHES.forEach((_,i)=>ensure(i));ensure(L.branch);
+  (st.tables||[]).forEach(x=>{const b=ensure(x.branch);
+    b[x.table]={status:x.status,openedAt:msOf(x.opened_at),tipPct:x.tip_pct??10,tipLocked:!!x.tip_locked,method:x.method,billAt:msOf(x.bill_at),paidAt:msOf(x.paid_at),closeCode:x.close_code||null,paidTotal:0,
+      orders:(x.orders||[]).filter(o=>o.status!=="cancelado").map(o=>({id:o.id,time:msOf(o.time),status:o.status,
+        items:(o.items||[]).map(i=>({pid:i.pid,name:i.name,cat:i.cat,price:+i.price,extra:+i.extra,qty:i.qty,opts:i.opts||[],note:i.note||""}))})),
+      calls:(x.calls||[]).map(c=>({id:c.id,time:msOf(c.time),reason:c.reason}))}});
+  (st.sold_out||[]).forEach(o=>{if(o.branch===L.branch)s.off[o.pid]=true});
+  Object.entries(st.sales||{}).forEach(([b,v])=>{s.sales[b]={total:+v.total,tickets:+v.tickets,tips:+v.tips,desserts:+v.desserts}});
+  /* pedidos de esta tablet que aún no llegan al servidor (sin internet) */
+  if(L.role==="mesa")(L.outbox||[]).forEach(p=>{const t=s.branches[L.branch][L.table];if(!t.orders.some(o=>o.id===p.id))t.orders.push({id:p.id,time:p.time,status:"nuevo",items:p.cart.map(({key,...r})=>r)})});
+  S=s;
+}
+/* el rol del dispositivo lo dice el servidor (sobrevive a recargas) */
+function srvSession(ses){
+  if(!ses){SRV.role=null;if(L.role){L.role=null;saveL();srvUnsubscribe();toast(ERR.sin_sesion,"#e5322d")}return false}
+  SRV.role=ses.role;
+  if(ses.branch!=null)L.branch=ses.branch;if(ses.table)L.table=ses.table;
+  L.role=ses.role==="mesa"?"mesa":ses.role==="dueno"?"owner":"staff";saveL();return true;
+}
+let rfTm=null,rfBusy=false,rfAgain=false;
+function queueRefresh(){clearTimeout(rfTm);rfTm=setTimeout(srvRefresh,150)}
+async function srvRefresh(){
+  if(!srv())return;
+  if(rfBusy){rfAgain=true;return}
+  rfBusy=true;
+  try{
+    await flushOutbox();
+    const st=await rpc("get_state");
+    if(srvSession(st.session)){srvApply(st);srvSubscribe();onRemoteChange()}
+    setNet(true);render();
+  }catch(e){setNet(false)}
+  finally{rfBusy=false;if(rfAgain){rfAgain=false;queueRefresh()}}
+}
+function srvSubscribe(){
+  const key=SRV.role+":"+(SRV.role==="dueno"?"todas":L.branch);
+  if(SRV.ch&&SRV.chKey===key)return;
+  srvUnsubscribe();
+  const sb=srvClient();try{sb.realtime.setAuth()}catch(e){}
+  let ch=sb.channel("lb-"+key.replace(/\W/g,"_"));
+  ["tables","orders","calls","visits","sold_out","visit_secrets"].forEach(t=>{
+    const o={event:"*",schema:"public",table:t};if(SRV.role!=="dueno")o.filter="branch_id=eq."+L.branch;
+    ch=ch.on("postgres_changes",o,queueRefresh)});
+  ch.subscribe(st=>{if(st==="SUBSCRIBED")queueRefresh();else if(st==="CHANNEL_ERROR"||st==="TIMED_OUT")setNet(false)});
+  SRV.ch=ch;SRV.chKey=key;
+}
+function srvUnsubscribe(){if(SRV.ch){try{srvClient().removeChannel(SRV.ch)}catch(e){}SRV.ch=null;SRV.chKey=null}}
+/* pedidos por enviar: se reintentan sin duplicar (el id lo genera la tablet) */
+async function flushOutbox(){
+  for(const p of [...(L.outbox||[])]){
+    try{await rpc("place_order",{p_order_id:p.id,p_items:p.items});L.outbox=L.outbox.filter(x=>x.id!==p.id);saveL()}
+    catch(e){if(isNet(e))throw e;
+      L.outbox=L.outbox.filter(x=>x.id!==p.id);L.cart=p.cart.concat(L.cart);saveL();
+      toast(errText(e)+" Tu pedido regresó al carrito.","#e5322d")}
+  }
+}
+async function srvCheckPin(role,v){
+  try{const r=await rpc("login_pin",{p_branch:role==="dueno"?null:L.branch,p_role:role,p_pin:v});
+    return r&&r.ok?true:(ERR[r&&r.error]||"PIN incorrecto")}catch(e){return errText(e)}
+}
+async function srvPair(n,v){
+  try{const r=await rpc("pair_table",{p_branch:L.branch,p_table:n,p_pin:v});
+    return r&&r.ok?true:(ERR[r&&r.error]||"PIN incorrecto")}catch(e){return errText(e)}
+}
+async function srvExit(){try{await rpc("logout")}catch(e){}srvUnsubscribe();SRV.role=null;L.role=null;saveL();SU.step=1;srvApply({});render()}
+function setMode(on){
+  if(on===srv())return;
+  LS.setItem("lb_mode",on?"servidor":"demo");SRV.on=on;
+  if(on){L.demo=false;srvApply({})}else{srvUnsubscribe();S=load()}
+  saveL();setNet(true);renderSetup();
+}
 const T = ()=>S.branches[L.branch][L.table];
 const fmt = n=>"$"+n.toLocaleString("es-MX",{minimumFractionDigits:0,maximumFractionDigits:2});
 const $ = id=>document.getElementById(id);
@@ -439,7 +555,8 @@ function closeModal(){$("modalRoot").innerHTML=""}
 /* ---------- navegación ---------- */
 function show(id){["setup","welcome","menu","billing","staff","owner"].forEach(v=>$(v).classList.toggle("hide",v!==id))}
 function render(){
-  $("demoSwitch").classList.toggle("hide",!(L.demo&&L.role));
+  $("demoSwitch").classList.toggle("hide",!(L.demo&&L.role&&!srv()));
+  $("net").classList.toggle("hide",!srv()||!L.role);
   $("demoSwitch").textContent = L.role==="mesa"?"🔁 Ver panel restaurante":"🔁 Ver tablet de mesa "+L.table;
   if(!L.role){renderSetup();return show("setup")}
   if(L.role==="staff"){renderStaff();return show("staff")}
@@ -459,49 +576,65 @@ const ROLES={
 };
 function suGo(step){SU.step=step;renderSetup()}
 function suRole(r){SU.role=r;
-  if(r==="owner")return askPin(()=>startRole("owner"),"PIN del dueño",OWNER_PIN);
+  if(r==="owner")return askPin(()=>startRole("owner"),"PIN del dueño",srv()?v=>srvCheckPin("dueno",v):OWNER_PIN);
   suGo(2)}
 function suBranch(i){L.branch=i;saveL();
-  if(SU.role==="staff")return askPin(()=>startRole("staff"));
+  if(SU.role==="staff")return srv()?suGo(3):askPin(()=>startRole("staff"));
   suGo(3)}
-function suTable(n){L.table=n;saveL();startRole("mesa")}
+function suStaff(r){askPin(()=>startRole("staff"),"PIN de "+ROLE_NAME[r].toLowerCase(),v=>srvCheckPin(r,v))}
+function suTable(n){L.table=n;saveL();
+  if(srv())return askPin(()=>startRole("mesa"),`PIN del gerente para vincular la mesa ${n}`,v=>srvPair(n,v));
+  startRole("mesa")}
 function renderSetup(){
-  const total=SU.role==="mesa"?3:SU.role==="staff"?2:1;
+  const total=SU.role==="mesa"?3:SU.role==="staff"?(srv()?3:2):1;
   $("suSteps").innerHTML=Array.from({length:Math.max(total,SU.step)},(_,i)=>`<i class="${i<SU.step?"on":""}"></i>`).join("");
   const back=`<button class="su-back" onclick="suGo(${SU.step-1})">← Regresar</button>`;
   let h="";
   if(SU.step===1){
     h=`<h1>¡Bienvenido! 👋</h1><p class="sub">¿Cómo vas a usar este dispositivo?</p>
+    <div class="seg"><button class="${srv()?"":"on"}" onclick="setMode(false)">🧪 Demo en este dispositivo</button><button class="${srv()?"on":""}" onclick="setMode(true)">🌐 Restaurante (servidor)</button></div>
     <div class="big-opts">${Object.entries(ROLES).map(([k,r])=>`<button class="big-opt" onclick="suRole('${k}')"><div class="ic" style="background:${r.bg}">${r.ic}</div><b>${r.t}</b><span>${r.d}</span>${r.lock?`<div class="lock">${r.lock}</div>`:""}</button>`).join("")}</div>
-    <div class="su-foot"><div><b>Modo demo</b>Botón flotante para cambiar entre mesa y restaurante en el mismo dispositivo</div><button class="switch ${L.demo?"on":""}" onclick="L.demo=!L.demo;saveL();renderSetup()"></button></div>
-    <p class="su-hint">PIN de demo: personal <b>1234</b> · dueño <b>9999</b><br>En la tablet de mesa, mantén presionado el logo 3 segundos para volver aquí.</p>`;
+    ${srv()?`<p class="su-hint">Conectado al servidor: tablets, panel y dueño se ven en tiempo real.<br>Para vincular una tablet de mesa se pide el PIN del gerente.</p>`:`<div class="su-foot"><div><b>Modo demo</b>Botón flotante para cambiar entre mesa y restaurante en el mismo dispositivo</div><button class="switch ${L.demo?"on":""}" onclick="L.demo=!L.demo;saveL();renderSetup()"></button></div>
+    <p class="su-hint">PIN de demo: personal <b>1234</b> · dueño <b>9999</b><br>En la tablet de mesa, mantén presionado el logo 3 segundos para volver aquí.</p>`}`;
   }else if(SU.step===2){
     h=back+`<h1>¿En qué sucursal está?</h1><p class="sub">${ROLES[SU.role].t}</p>
-    <div class="big-opts">${BRANCHES.map((b,i)=>{const busy=Object.values(S.branches[i]).filter(t=>t.status!=="libre").length;return `<button class="big-opt" onclick="suBranch(${i})"><div class="ic" style="background:#fff1f0">📍</div><b>${b}</b><span>Reynosa, Tamaulipas · ${busy} de ${TABLES} mesas ocupadas</span></button>`}).join("")}</div>`;
+    <div class="big-opts">${BRANCHES.map((b,i)=>{const busy=Object.values(S.branches[i]).filter(t=>t.status!=="libre").length;return `<button class="big-opt" onclick="suBranch(${i})"><div class="ic" style="background:#fff1f0">📍</div><b>${b}</b><span>Reynosa, Tamaulipas${srv()?"":` · ${busy} de ${TABLES} mesas ocupadas`}</span></button>`}).join("")}</div>`;
+  }else if(SU.role==="staff"){
+    h=back+`<h1>¿Quién eres?</h1><p class="sub">${BRANCHES[L.branch]}</p>
+    <div class="big-opts">${[["mesero","🧑‍🍳","Pedidos, cocina, llamados y agotados."],["cajero","💰","Lo del mesero, más cobro y ventas del día."],["gerente","🔑","Todo lo de la sucursal y cancelaciones."]].map(([r,ic,d])=>`<button class="big-opt" onclick="suStaff('${r}')"><div class="ic" style="background:#fff6e5">${ic}</div><b>${ROLE_NAME[r]}</b><span>${d}</span><div class="lock">🔒 PIN de ${ROLE_NAME[r].toLowerCase()}</div></button>`).join("")}</div>`;
   }else{
     h=back+`<h1>¿Qué número de mesa es?</h1><p class="sub">${BRANCHES[L.branch]}</p>
-    <div class="table-grid">${Array.from({length:TABLES},(_,i)=>{const t=S.branches[L.branch][i+1];const busy=t.status!=="libre";return `<button class="tbtn ${busy?"busy":""}" onclick="suTable(${i+1})"><b>${i+1}</b><small>${busy?"En uso":"Libre"}</small></button>`}).join("")}</div>`;
+    <div class="table-grid">${Array.from({length:TABLES},(_,i)=>{const t=S.branches[L.branch][i+1];const busy=!srv()&&t.status!=="libre";return `<button class="tbtn ${busy?"busy":""}" onclick="suTable(${i+1})"><b>${i+1}</b><small>${srv()?"Vincular":busy?"En uso":"Libre"}</small></button>`}).join("")}</div>`;
   }
   $("suBody").innerHTML=h;
 }
-function startRole(r){L.role=r;saveL();SU.step=1;SU.role=null;tryFullscreen();render()}
-function goSetup(){askPin(()=>{L.role=null;saveL();SU.step=1;render()},"PIN para salir",L.role==="owner"?OWNER_PIN:STAFF_PIN)}
+function startRole(r){L.role=r;saveL();SU.step=1;SU.role=null;tryFullscreen();render();if(srv())srvRefresh()}
+function goSetup(){
+  if(srv()){
+    if(L.role==="mesa")return askPin(srvExit,"PIN del gerente para desvincular la tablet",v=>srvPair(L.table,v));
+    return askPin(srvExit,"PIN para salir",v=>srvCheckPin(SRV.role||"mesero",v));
+  }
+  askPin(()=>{L.role=null;saveL();SU.step=1;render()},"PIN para salir",L.role==="owner"?OWNER_PIN:STAFF_PIN)}
 function demoToggle(){L.role=L.role==="mesa"?"staff":"mesa";saveL();closeModal();render()}
 function tryFullscreen(){try{const d=document.documentElement;const r=(d.requestFullscreen||d.webkitRequestFullscreen||function(){}).call(d);r&&r.catch&&r.catch(()=>{})}catch(e){}}
 
 /* PIN del personal */
 function askPin(ok,title,pin){
-  pin=pin||STAFF_PIN;
-  let v="";
-  const draw=()=>{const el=document.querySelector("#pinBox");if(!el)return;el.querySelector(".code-dots").innerHTML=[0,1,2,3].map(i=>`<i class="${i<v.length?"on":""}"></i>`).join("")};
+  const check=typeof pin==="function"?pin:null;if(!check)pin=pin||STAFF_PIN;
+  let v="",busy=false;
+  const fail=msg=>{const m=$("pinBox");if(!m)return;m.classList.add("shake");if(msg)toast(msg,"#e5322d");setTimeout(()=>{m.classList.remove("shake");v="";draw()},400)};
+  const submit=async()=>{busy=true;draw();const r=await check(v);busy=false;if(r===true){closeModal();ok()}else fail(r||"PIN incorrecto")};
+  const draw=()=>{const el=document.querySelector("#pinBox");if(!el)return;el.querySelector(".code-dots").innerHTML=Array.from({length:check?Math.max(4,v.length):4},(_,i)=>`<i class="${i<v.length?"on":""}"></i>`).join("")+(busy?" ⏳":"")};
   modal(`<div class="modal" id="pinBox"><div class="mh"><h3>${title||"PIN del personal"}</h3><button class="x" onclick="closeModal()">✕</button></div>
   <div class="mb center"><div class="code-dots"></div><div class="keypad">${[1,2,3,4,5,6,7,8,9,"⌫",0,"✓"].map(k=>`<button data-k="${k}">${k}</button>`).join("")}</div></div></div>`);
   draw();
   document.querySelectorAll("#pinBox .keypad button").forEach(b=>b.onclick=()=>{
     const k=b.dataset.k;
+    if(busy)return;
+    if(check){if(k==="⌫")v=v.slice(0,-1);else if(k==="✓"){if(v.length>=4)return submit();return toast("El PIN tiene de 4 a 8 números")}else if(v.length<8)v+=k;draw();return}
     if(k==="⌫")v=v.slice(0,-1);else if(k==="✓"){}else if(v.length<4)v+=k;
     draw();
-    if(v.length===4){ if(v===pin){closeModal();ok()} else {const m=$("pinBox");m.classList.add("shake");setTimeout(()=>{m.classList.remove("shake");v="";draw()},400)} }
+    if(v.length===4){ if(v===pin){closeModal();ok()} else fail() }
   });
 }
 /* mantener presionado el logo 3 s = salir (requiere PIN) */
@@ -520,7 +653,7 @@ function renderWelcome(){
   $("wDots").innerHTML=SLIDES.map((_,k)=>`<i class="${k===i?"on":""}"></i>`).join("");
   if(!slideTm)slideTm=setInterval(()=>{if(!$("welcome").classList.contains("hide")){slideI++;renderWelcome()}},5500);
 }
-function openSession(){const t=T();t.status="ocupada";t.openedAt=now();L.cart=[];L.cat="promos";saveL();save()}
+function openSession(){const t=T();t.status="ocupada";t.openedAt=now();L.cart=[];L.cat="promos";saveL();save();if(srv())act("open_table")}
 
 /* ---------- mesa: menú ---------- */
 const imgUrl=p=>{const k=p.replace(/^img\//,"").replace(/\.jpg$/,"");return (window.IMG&&window.IMG[k])||p};
@@ -597,8 +730,15 @@ function sendOrder(skipUpsell){
   if(!skipUpsell&&!has("bebidas")){
     return upsell("🥤","¿Algo de tomar?","Acompaña tu pedido con una bebida bien fría.",["d2","d1","d5"]);
   }
+  if(srv()){
+    const id=uuid(),cart=L.cart;
+    L.outbox=(L.outbox||[]).concat([{id,time:now(),cart,items:cart.map(i=>({pid:i.pid,qty:i.qty,opts:i.opts,note:i.note}))}]);
+    t.orders.push({id,time:now(),status:"nuevo",items:cart.map(({key,...r})=>r)});
+    L.cart=[];saveL();closeModal();render();srvRefresh();
+  }else{
   t.orders.push({id:uid(),time:now(),status:"nuevo",items:L.cart.map(({key,...r})=>r)});
   L.cart=[];saveL();closeModal();save();
+  }
   toast("✅ ¡Pedido enviado a cocina! Puedes seguir ordenando cuando quieras.");
 }
 function upsell(em,title,txt,ids,after){
@@ -613,7 +753,7 @@ function callWaiter(){
   modal(`<div class="modal"><div class="mh"><h3>🙋 ¿En qué te ayudamos?</h3><button class="x" onclick="closeModal()">✕</button></div>
   <div class="mb"><div class="choices">${["Llamar al mesero","Más servilletas","Más salsa / dip","Cubiertos","Rellenar bebida","Retirar platos"].map(r=>`<button class="choice" onclick="sendCall('${r}')">${r}</button>`).join("")}</div></div></div>`);
 }
-function sendCall(r){T().calls.push({id:uid(),time:now(),reason:r});closeModal();save();toast("🙋 Listo, tu mesero viene en camino")}
+function sendCall(r){const id=srv()?uuid():uid();T().calls.push({id,time:now(),reason:r});closeModal();save();toast("🙋 Listo, tu mesero viene en camino");if(srv())act("call_waiter",{p_call_id:id,p_reason:r})}
 
 /* ---------- cuenta ---------- */
 function totals(t){
@@ -640,7 +780,7 @@ function openAccount(){
     :`<div style="flex:1;color:var(--mut);font-size:14px;line-height:1.4">${t.orders.length?"🍽️ Podrás pedir la cuenta cuando te entreguen todo tu pedido.":"Aún no hay pedidos en tu cuenta."}</div><button class="btn pri" onclick="closeModal()">Seguir pidiendo</button>`}</div></div>`);
 }
 const canBill=t=>t.orders.length>0&&t.orders.every(o=>o.status==="entregado");
-function setTip(p){const t=T();if(t.tipLocked)return;t.tipPct=p;save();openAccount()}
+function setTip(p){const t=T();if(t.tipLocked)return;t.tipPct=p;save();openAccount();if(srv())act("set_tip",{p_pct:p})}
 function customTip(){
   let v="";
   const draw=()=>{const e=$("tipVal");if(e)e.textContent=(v||"0")+"%"};
@@ -648,7 +788,7 @@ function customTip(){
   <div class="mb center"><div class="closecode" id="tipVal" style="font-size:54px;letter-spacing:0">0%</div><div class="keypad">${[1,2,3,4,5,6,7,8,9,"⌫",0,"✓"].map(k=>`<button data-k="${k}">${k}</button>`).join("")}</div></div></div>`);
   document.querySelectorAll("#tipBox .keypad button").forEach(b=>b.onclick=()=>{
     const k=b.dataset.k;
-    if(k==="⌫")v=v.slice(0,-1);else if(k==="✓"){const n=Math.min(100,parseInt(v||"0"));if(!T().tipLocked)T().tipPct=n;save();openAccount();return}else if(v.length<3)v+=k;
+    if(k==="⌫")v=v.slice(0,-1);else if(k==="✓"){const n=Math.min(100,parseInt(v||"0"));if(!T().tipLocked){T().tipPct=n;if(srv())act("set_tip",{p_pct:n})}save();openAccount();return}else if(v.length<3)v+=k;
     draw();
   });
 }
@@ -668,7 +808,7 @@ function billAfterUpsell(){
   if(L.cart.length){sendOrder(true);return toast("✅ Postre enviado a cocina. Podrás pedir la cuenta cuando llegue a tu mesa.")}
   closeModal();requestBill(true);
 }
-function confirmBill(m){const t=T();t.method=m;t.status="cuenta";t.tipLocked=true;t.billAt=now();closeModal();save()}
+function confirmBill(m){const t=T();t.method=m;t.status="cuenta";t.tipLocked=true;t.billAt=now();closeModal();save();if(srv())act("request_bill",{p_method:m})}
 
 function renderBilling(){
   const t=T();const tt=totals(t);
@@ -693,16 +833,25 @@ function renderBilling(){
   const draw=()=>$("ccDots").innerHTML=[0,1,2,3].map(i=>`<i class="${i<v.length?"on":""}"></i>`).join("");draw();
   document.querySelectorAll("#ccPad button").forEach(b=>b.onclick=()=>{
     const k=b.dataset.k;if(k==="⌫")v=v.slice(0,-1);else if(k!=="✓"&&v.length<4)v+=k;draw();
+    if(v.length===4&&srv()){
+      const p=$("ccPad"),code=v;
+      rpc("close_table",{p_code:code}).then(r=>{
+        if(r&&r.ok){L.cart=[];L.outbox=[];saveL();toast("Mesa liberada ✓ Lista para nuevos clientes");srvRefresh()}
+        else{p.classList.add("shake");toast(ERR[r&&r.error]||"Código incorrecto","#e5322d");setTimeout(()=>{p.classList.remove("shake");v="";draw()},500)}
+      }).catch(e=>{toast(errText(e),"#e5322d");v="";draw()});
+      return;
+    }
     if(v.length===4){
       if(t.status==="pagada"&&v===t.closeCode){closeTable(L.branch,L.table);toast("Mesa liberada ✓ Lista para nuevos clientes")}
       else{const p=$("ccPad");p.classList.add("shake");toast(t.status!=="pagada"?"El pago aún no se confirma en el panel del restaurante":"Código incorrecto","#e5322d");setTimeout(()=>{p.classList.remove("shake");v="";draw()},500)}
     }
   });
 }
-function backToMenu(){const t=T();t.status="ocupada";t.method=null;save()}
+function backToMenu(){const t=T();t.status="ocupada";t.method=null;save();if(srv())act("back_to_menu")}
 
 /* cierre: guarda venta y deja la mesa libre */
 function closeTable(b,n){
+  if(srv()){act("release_table",{p_branch:b,p_table:n});return}
   const t=S.branches[b][n];
   if(t.status==="pagada"){const tt=totals(t);const s=S.sales[b];s.total+=tt.sub;s.tips+=tt.tip;s.tickets++;s.desserts+=allItems(t).filter(i=>i.cat==="postres").reduce((a,i)=>a+i.qty,0)}
   S.branches[b][n]=blankTable();
@@ -724,7 +873,7 @@ function alertsArr(){
   return a.sort((x,y)=>x.time-y.time);
 }
 function renderStaff(){
-  $("sSub").textContent=BRANCHES[L.branch];
+  $("sSub").textContent=BRANCHES[L.branch]+(srv()&&SRV.role?" · "+ROLE_NAME[SRV.role]:"");
   $("soundBtn").textContent=soundOn?"🔔 Sonido":"🔕 Silencio";
   const al=alertsArr().length;
   const newO=tablesArr().reduce((a,{t})=>a+t.orders.filter(o=>o.status==="nuevo").length,0);
@@ -754,7 +903,7 @@ function renderStaff(){
   }
   if(sTab==="menu"){
     B.innerHTML=`<p style="color:var(--mut);margin-top:0">Marca productos como agotados: desaparecen para ordenar en todas las mesas al instante.</p>`+
-      CATS.map(c=>`<div class="sec-title">${c.name}</div>`+MENU.filter(m=>m.cat===c.id).map(m=>`<div class="mrow"><span style="font-size:26px">${m.em}</span><div class="grow"><b>${m.name}</b><br><small style="color:var(--mut)">${fmt(m.price)}</small></div><span style="color:var(--mut);font-size:13px">${S.off[m.id]?"Agotado":"Disponible"}</span><button class="switch ${S.off[m.id]?"":"on"}" onclick="S.off['${m.id}']=!S.off['${m.id}'];save()"></button></div>`).join("")).join("");
+      CATS.map(c=>`<div class="sec-title">${c.name}</div>`+MENU.filter(m=>m.cat===c.id).map(m=>`<div class="mrow"><span style="font-size:26px">${m.em}</span><div class="grow"><b>${m.name}</b><br><small style="color:var(--mut)">${fmt(m.price)}</small></div><span style="color:var(--mut);font-size:13px">${S.off[m.id]?"Agotado":"Disponible"}</span><button class="switch ${S.off[m.id]?"":"on"}" onclick="toggleOff('${m.id}')"></button></div>`).join("")).join("");
   }
   if(sTab==="resumen"){
     const s=S.sales[L.branch];
@@ -767,7 +916,7 @@ function renderStaff(){
       <div class="stat"><small>Propinas</small><b class="money">${fmt(s.tips)}</b></div>
       <div class="stat"><small>Postres vendidos</small><b>${s.desserts}</b></div>
       <div class="stat"><small>Mesas abiertas</small><b>${open.length} · ${fmt(openTot)}</b></div></div>
-      <button class="btn" onclick="ask('¿Borrar todos los datos del demo?',()=>{LS.removeItem(KEY);S=load();save()})">🗑️ Reiniciar datos del demo</button>`;
+      ${srv()?(canRole("cajero")?"":`<p class="note">Las ventas del día solo las ven cajero, gerente y dueño.</p>`):`<button class="btn" onclick="ask('¿Borrar todos los datos del demo?',()=>{LS.removeItem(KEY);S=load();save()})">🗑️ Reiniciar datos del demo</button>`}`;
   }
 }
 function renderOwner(){
@@ -788,10 +937,11 @@ function renderOwner(){
       <div class="o-kv"><div><small>Mesas ocupadas</small><b>${r.open} / ${TABLES}</b></div><div><small>En curso</small><b class="money">${fmt(r.openSub)}</b></div>
       <div><small>Pedidos en cocina</small><b>${r.kitchen}</b></div><div><small>Piden la cuenta</small><b>${r.bill}</b></div>
       <div><small>Cuentas cerradas</small><b>${r.s.tickets}</b></div><div><small>Propinas</small><b class="money">${fmt(r.s.tips)}</b></div></div></div>`).join("")}</div>
-    <p class="note center">En el demo, las cifras se actualizan con la actividad de este dispositivo. Con el servidor en tiempo real, el dueño las verá desde su celular al instante.</p>`;
+    <p class="note center">${srv()?"En vivo desde el servidor: se actualiza solo con la actividad de las 3 sucursales.":"En el demo, las cifras se actualizan con la actividad de este dispositivo. Con el servidor en tiempo real, el dueño las verá desde su celular al instante."}</p>`;
 }
-function advance(n,oid,st){const o=S.branches[L.branch][n].orders.find(x=>x.id===oid);o.status=st;save()}
-function attendCall(n,cid){const t=S.branches[L.branch][n];t.calls=t.calls.filter(c=>c.id!==cid);save()}
+function advance(n,oid,st){const o=S.branches[L.branch][n].orders.find(x=>x.id===oid);o.status=st;save();if(srv())act("set_order_status",{p_order_id:oid,p_status:st})}
+function attendCall(n,cid){const t=S.branches[L.branch][n];t.calls=t.calls.filter(c=>c.id!==cid);save();if(srv())act("attend_call",{p_call_id:cid})}
+function toggleOff(id){if(srv())return act("set_sold_out",{p_branch:L.branch,p_product:id,p_off:!S.off[id]});S.off[id]=!S.off[id];save()}
 function tableDetail(n){
   const t=S.branches[L.branch][n];const tt=totals(t);
   modal(`<div class="modal"><div class="mh"><h3>Mesa ${n}</h3><button class="x" onclick="closeModal()">✕</button></div>
@@ -802,11 +952,12 @@ function tableDetail(n){
     ${t.status==="pagada"?`<p class="center" style="margin-bottom:0">Código de cierre para la tablet de la mesa:</p><div class="closecode">${t.closeCode}</div><p class="center note" style="margin-top:0">El mesero lo escribe en la tablet para dejarla lista para los siguientes clientes.</p>`:""}
   </div>
   <div class="mf">
-    ${t.status==="ocupada"||t.status==="cuenta"?`<button class="btn ok big" style="flex:1" ${t.orders.length?"":"disabled"} onclick="confirmPaid(${n})">💰 Confirmar pago completo</button>`:""}
-    ${t.status!=="libre"?`<button class="btn" onclick="ask('¿Liberar la mesa sin código? Se cancela la sesión.',()=>closeTable(${L.branch},${n}))">Liberar</button>`:""}
+    ${(t.status==="ocupada"||t.status==="cuenta")&&canRole("cajero")?`<button class="btn ok big" style="flex:1" ${t.orders.length?"":"disabled"} onclick="confirmPaid(${n})">💰 Confirmar pago completo</button>`:""}
+    ${t.status!=="libre"&&(t.status==="pagada"||canRole("cajero"))?`<button class="btn" onclick="ask('¿Liberar la mesa sin código? Se cancela la sesión.',()=>closeTable(${L.branch},${n}))">Liberar</button>`:""}
   </div></div>`);
 }
 function confirmPaid(n){
+  if(srv()){closeModal();act("confirm_paid",{p_branch:L.branch,p_table:n}).then(r=>{if(r){const t=S.branches[L.branch][n];if(t.status!=="pagada"){t.status="pagada";t.closeCode=r.close_code}tableDetail(n)}});return}
   const t=S.branches[L.branch][n];
   t.status="pagada";t.paidAt=now();t.closeCode=String(Math.floor(1000+Math.random()*9000));t.calls=[];
   save();tableDetail(n);
@@ -846,8 +997,13 @@ setInterval(()=>{if(L.role==="staff"&&!$("modalRoot").innerHTML)renderStaff()},3
 
 ["wLogo","mLogo"].forEach(id=>longPress($(id)));
 $("menuBody").addEventListener("scroll",spy,{passive:true});
+if(srv())srvApply({});
 lastSig=signature();
 render();resetIdle();
+if(srv()&&(L.role||LS.getItem("lb_srv_auth")))srvRefresh();
+setInterval(()=>{if(srv()&&L.role)srvRefresh()},20000);
+window.addEventListener("online",()=>srvRefresh());
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)srvRefresh()});
 </script>
 </body>
 </html>
