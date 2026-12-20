@@ -1,0 +1,74 @@
+const {chromium}=require('playwright');
+// Prueba de punta a punta contra Supabase en la sucursal de pruebas (9), con tres dispositivos simulados.
+// Uso: servir el repo (python3 -m http.server 8765) y luego
+//   LB_TEST_PINS=/ruta/pins.json node tools/test_e2e.js
+// pins.json = {"mesero":"…","cajero":"…","gerente":"…"} de la sucursal 9. NUNCA subir ese archivo al repositorio.
+const PINS=JSON.parse(require('fs').readFileSync(process.env.LB_TEST_PINS,'utf8'));
+const URL='http://localhost:8765/index.html';
+const ok=(c,m)=>{if(!c)throw new Error('FALLÓ: '+m);console.log('ok ',m)};
+const wait=(page,fn,arg,ms=10000)=>page.waitForFunction(fn,arg,{timeout:ms,polling:200});
+async function device(b,name){
+  const ctx=await b.newContext({viewport:{width:1100,height:800}});const p=await ctx.newPage();p.errs=[];
+  p.on('pageerror',e=>p.errs.push(name+': '+e.message));
+  p.on('console',m=>{if(m.type()==='error'&&!/Failed to load resource/.test(m.text()))p.errs.push(name+': '+m.text())});
+  await p.goto(URL);await p.evaluate(()=>{BRANCHES[9]="Sucursal Pruebas"});
+  await p.click('text=🌐 Restaurante (servidor)');return p;
+}
+async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[data-k="${d}"]`);await p.click('#pinBox .keypad button[data-k="✓"]')}
+(async()=>{
+  const b=await chromium.launch();
+  // tablet de mesa
+  const A=await device(b,'mesa');
+  ok(await A.locator('text=PIN de demo').count()===0,'modo servidor oculta los PIN de demo');
+  await A.click('text=Tablet de mesa');await A.evaluate(()=>suBranch(9));await A.click('.tbtn >> nth=0');
+  await pin(A,'000000');await A.waitForSelector('.toast:has-text("PIN incorrecto")');ok(true,'PIN incorrecto rechazado por el servidor');
+  await pin(A,PINS.gerente);await wait(A,()=>L.role==='mesa'&&SRV.role==='mesa');ok(true,'tablet vinculada a Pruebas mesa 1 con PIN de gerente');
+  // mesero y cajero
+  const B=await device(b,'mesero');await B.click('text=Panel del restaurante');await B.evaluate(()=>suBranch(9));
+  await B.click('text=Mesero');await pin(B,PINS.mesero);await wait(B,()=>SRV.role==='mesero'&&SRV.ch);ok(true,'mesero entra con su PIN');
+  const C=await device(b,'cajero');await C.click('text=Panel del restaurante');await C.evaluate(()=>suBranch(9));
+  await C.click('text=Cajero');await pin(C,PINS.cajero);await wait(C,()=>SRV.role==='cajero'&&SRV.ch);ok(true,'cajero entra con su PIN');
+  // mesas de pruebas limpias (solo sucursal 9)
+  for(const n of [1,2])await C.evaluate(n=>rpc('release_table',{p_branch:9,p_table:n}),n);
+  await wait(A,()=>T().status==='libre'&&T().orders.length===0);ok(true,'mesas de pruebas limpias; la tablet lo ve en vivo');
+  await B.waitForTimeout(1000);
+  // pedido en tiempo real
+  await A.evaluate(()=>{openSession();quickAdd('h1');quickAdd('d1')});await A.waitForTimeout(800);
+  const t0=Date.now();await A.evaluate(()=>sendOrder(true));
+  await wait(B,()=>tablesArr().some(x=>x.n===1&&x.t.orders.some(o=>o.status==='nuevo')));
+  ok(true,`el mesero ve el pedido nuevo en ${((Date.now()-t0)/1000).toFixed(1)} s`);
+  ok(await B.evaluate(()=>S.branches[9][1].orders[0].items.reduce((a,i)=>a+(i.price+i.extra)*i.qty,0))===149+39,'precios del servidor correctos');
+  for(const lab of ['Empezar a preparar','Marcar listo','Entregado a la mesa']){await B.click(`.ticket:has-text("Mesa 1") >> text=${lab}`);await B.waitForTimeout(700)}
+  await wait(A,()=>T().orders.length===1&&T().orders[0].status==='entregado');ok(true,'la tablet ve el pedido entregado');
+  // llamado al mesero
+  await A.evaluate(()=>sendCall('Más servilletas'));
+  await wait(B,()=>alertsArr().some(a=>a.type==='call'&&a.c.reason==='Más servilletas'));ok(true,'el mesero recibe el llamado');
+  await B.evaluate(()=>{const a=alertsArr().find(a=>a.type==='call');attendCall(a.n,a.c.id)});
+  // propina y cuenta
+  await A.evaluate(()=>setTip(15));await A.waitForTimeout(800);await A.evaluate(()=>{closeModal();confirmBill('Tarjeta')});
+  await wait(C,()=>alertsArr().some(a=>a.type==='bill'&&a.n===1));ok(true,'el cajero ve que la mesa pide la cuenta');
+  // el mesero no puede cobrar
+  ok(await B.evaluate(()=>{tableDetail(1);return !document.querySelector('#modalRoot').innerHTML.includes('Confirmar pago')}),'el mesero no ve el botón de cobro');
+  await B.evaluate(()=>closeModal());
+  const r=await B.evaluate(()=>rpc('confirm_paid',{p_branch:9,p_table:1}).then(()=>'cobró',e=>e.message));ok(r.includes('sin_permiso'),'el servidor rechaza el cobro del mesero');
+  // cobro del cajero
+  await C.evaluate(()=>tableDetail(1));await C.click('text=Confirmar pago completo');
+  await C.waitForSelector('.closecode');const code=(await C.locator('.closecode').innerText()).trim();
+  ok(/^\d{4}$/.test(code),'el cajero ve el código de cierre');
+  const tot=await C.evaluate(()=>{const s=S.sales[9];return s&&s.total});
+  ok(await A.evaluate(()=>T().closeCode)===null,'la tablet nunca recibe el código');
+  await wait(A,()=>T().status==='pagada');ok(true,'la tablet muestra pago confirmado');
+  // recarga: la tablet sigue vinculada
+  await A.reload();await A.evaluate(()=>{BRANCHES[9]="Sucursal Pruebas"});
+  await wait(A,()=>L.role==='mesa'&&T().status==='pagada');ok(true,'tras recargar, la tablet sigue vinculada y en su estado');
+  // cierre con código
+  const wrong=code==='1111'?'2222':'1111';
+  for(const d of wrong)await A.click(`#ccPad button[data-k="${d}"]`);
+  await A.waitForSelector('.toast:has-text("Código incorrecto")');ok(true,'código incorrecto rechazado');
+  await A.waitForTimeout(700);for(const d of code)await A.click(`#ccPad button[data-k="${d}"]`);
+  await wait(A,()=>T().status==='libre'&&T().orders.length===0);ok(true,'código correcto libera la mesa');
+  await wait(C,()=>S.branches[9][1].status==='libre');ok(true,'el panel ve la mesa libre');
+  ok(await A.evaluate(()=>localStorage.getItem('lb_demo_v1'))===null,'el modo servidor no escribió datos de demo');
+  const errs=[...A.errs,...B.errs,...C.errs];ok(errs.length===0,'sin errores de JavaScript '+errs.join(' | '));
+  await b.close();
+})().catch(e=>{console.error(e.message);process.exit(1)});

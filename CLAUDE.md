@@ -18,7 +18,7 @@ Documento de arranque para cualquier chat que trabaje en este proyecto. Léelo c
 - **Estado:** `localStorage` (clave `lb_demo_v1`), con sincronización solo dentro del mismo navegador (`BroadcastChannel` y evento `storage`).
 - **Empaquetado:** `tools/build_single.py` genera `dist/la-barbacheria-demo.html`, un solo archivo con logo y fotos incrustados, para abrir en el celular.
 - **Demo publicada:** GitHub Pages desde `main`: https://darkblader36.github.io/la-barbacheria/ (repositorio público).
-- **Servidor (en construcción, rama `feature/servidor`):** Supabase (Postgres + Realtime + RLS). Esquema en `supabase/schema.sql`; ver `supabase/README.md`. Elegido sobre Firebase por ser relacional (reportes, corte de caja, facturas, auditoría), costo predecible y código abierto.
+- **Servidor (rama `feature/servidor`):** Supabase (Postgres + Realtime + RLS), proyecto `La Barbacheria` en us-east-1. Librería `vendor/supabase.js` incluida en el repositorio. Esquema en `supabase/schema.sql`; ver `supabase/README.md`. Elegido sobre Firebase por ser relacional (reportes, corte de caja, facturas, auditoría), costo predecible y código abierto.
 - **Por definir:** impresión de tickets, PAC para facturación.
 - **Requisito fundamental:** el sistema debe funcionar sin internet (ver pendientes). Nunca guardar claves secretas en este repositorio, que es público.
 
@@ -31,6 +31,8 @@ dist/                      versión de un solo archivo para el celular (generada
 tools/build_single.py      genera dist/
 tools/gen_menu_seed.py     genera supabase/seed_menu.sql desde MENU de index.html
 tools/test_server.sh       prueba el esquema en un Postgres local (48 pruebas)
+tools/test_e2e.js          prueba de punta a punta contra Supabase (sucursal de pruebas)
+vendor/supabase.js         librería oficial supabase-js (MIT), incluida para no depender de otro sitio
 supabase/schema.sql        tablas, RLS, funciones del negocio y tiempo real
 supabase/seed_menu.sql     menú y precios para el servidor (generado)
 supabase/README.md         instalación en Supabase y permisos por rol
@@ -81,17 +83,17 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - Modo kiosco: no se sale del menú sin PIN (mantener el logo 3 segundos).
 - Vista del dueño: recaudado del día por sucursal, mesas abiertas, propinas y ticket promedio (solo dentro del mismo dispositivo).
 - Diálogos propios (no los del navegador) y funcionamiento aunque el navegador bloquee el almacenamiento.
-- Servidor, avance 1 (rama `feature/servidor`, sin integrar todavía): esquema de Supabase probado localmente. La app todavía no lo usa.
+- Servidor (rama `feature/servidor`, sin integrar todavía): Supabase instalado; la app funciona en modo servidor con PIN por rol, vinculación de tablets y tiempo real entre dispositivos, probado con tres dispositivos simulados.
 
 ## Servidor: avances (rama `feature/servidor`)
 - [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, 48 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
-- [ ] **Avance 2:** capa de datos en `index.html` con modo demo (localStorage, sin tocar sus datos) y modo servidor.
-- [ ] **Avance 3:** pantallas de acceso con PIN y vinculación de tablets.
-- [ ] **Avance 4:** tiempo real en panel y vista del dueño.
-- [ ] **Avance 5:** prueba con 2 o 3 dispositivos e integración a `main`.
-- Proyecto Supabase creado (us-east-1). Esquema, menú y tiempo real cargados y verificados (15 tablas, 30 productos, 36 mesas, 17 funciones).
-- Pendiente del usuario: activar **Anonymous Sign-Ins** en el panel (Authentication → Providers), cargar los PIN con `admin_set_pin` y mandar la Project URL y la anon key. La API no tiene permiso para cambiar esa opción.
-- Acceso de Claude a Supabase: token temporal en el entorno, a revocar al terminar.
+- [x] **Avance 2:** modo por dispositivo en `index.html`: "Demo" (localStorage, igual que antes) o "Restaurante (servidor)". En modo servidor no se escribe `lb_demo_v1`.
+- [x] **Avance 3:** acceso con PIN verificado por el servidor (mesero, cajero, gerente por sucursal; dueño global) y vinculación de tablets con PIN de gerente. El rol lo dicta el servidor y sobrevive a recargas. Salir pide PIN.
+- [x] **Avance 4:** tiempo real por sucursal (Supabase Realtime, aviso en ~1 s) con lectura de respaldo cada 20 s; indicador "En línea / Sin conexión"; bandeja de pedidos por enviar que se reintenta sin duplicar.
+- [ ] **Avance 5:** prueba en dispositivos reales (tablet, panel y celular del dueño) e integración a `main`.
+- Proyecto Supabase `La Barbacheria` (us-east-1): esquema, menú, PIN de las 3 sucursales y acceso anónimo listos. La URL y la clave *publishable* están en `index.html` (son públicas).
+- Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (22 verificaciones con tres dispositivos simulados: vinculación, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
+- Pendiente: probar la vista del dueño con su PIN real; revocar el token de la API de Supabase.
 
 ## Pendiente, en orden
 1. **Servidor en tiempo real**: base de datos, sincronización entre tablets, panel y dueño, y acceso por PIN y rol. *Opus, esfuerzo medio. Prerrequisito de todo lo siguiente. En curso (ver avances arriba).*

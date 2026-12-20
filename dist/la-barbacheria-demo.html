@@ -478,8 +478,9 @@ const msOf=x=>x?Date.parse(x):null;
 /* convierte get_state() del servidor a la misma forma que usa la demo */
 function srvApply(st){
   const s={branches:{},off:{},sales:{}};
-  BRANCHES.forEach((_,i)=>{s.branches[i]={};for(let t=1;t<=TABLES;t++)s.branches[i][t]=blankTable();s.sales[i]={total:0,tickets:0,tips:0,desserts:0}});
-  (st.tables||[]).forEach(x=>{const b=s.branches[x.branch];if(!b)return;
+  const ensure=i=>{if(!s.branches[i]){s.branches[i]={};for(let t=1;t<=TABLES;t++)s.branches[i][t]=blankTable();s.sales[i]={total:0,tickets:0,tips:0,desserts:0}}return s.branches[i]};
+  BRANCHES.forEach((_,i)=>ensure(i));ensure(L.branch);
+  (st.tables||[]).forEach(x=>{const b=ensure(x.branch);
     b[x.table]={status:x.status,openedAt:msOf(x.opened_at),tipPct:x.tip_pct??10,tipLocked:!!x.tip_locked,method:x.method,billAt:msOf(x.bill_at),paidAt:msOf(x.paid_at),closeCode:x.close_code||null,paidTotal:0,
       orders:(x.orders||[]).filter(o=>o.status!=="cancelado").map(o=>({id:o.id,time:msOf(o.time),status:o.status,
         items:(o.items||[]).map(i=>({pid:i.pid,name:i.name,cat:i.cat,price:+i.price,extra:+i.extra,qty:i.qty,opts:i.opts||[],note:i.note||""}))})),
