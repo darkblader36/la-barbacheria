@@ -6,7 +6,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)"
-DIR="$(mktemp -d)"; PORT=55432
+DIR="$(mktemp -d)"; PORT=${LB_PORT:-55432}   # otro puerto permite correr varias a la vez
 trap 'run "\"$BIN/pg_ctl\" -D \"$DIR/data\" stop -m immediate" >/dev/null 2>&1 || true; rm -rf "$DIR"' EXIT
 run(){ if [ "$(id -u)" = 0 ]; then su postgres -s /bin/bash -c "$*"; else bash -c "$*"; fi; }
 chmod 777 "$DIR"

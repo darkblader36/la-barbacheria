@@ -249,5 +249,26 @@ select pg_temp.fails(format('select public.correct_visit(%L,0::smallint,4::small
 select pg_temp.as_dev('0d');
 select pg_temp.ok(jsonb_array_length(public.get_state()->'ext') = 2, 'el dueño los ve');
 
+-- 12. Cancelar por teléfono cuando cocina ya empezó: motivo, PIN de gerente y merma
+select pg_temp.as_dev('0b');
+select public.place_ext('aaaaaaaa-0000-0000-0000-000000000003',0::smallint,'[{"pid":"b1","qty":2}]','{"channel":"telefono","delivery":"recoger","name":"Eva"}')->>'visit' as v_e3 \gset
+select public.place_ext(gen_random_uuid(),0::smallint,'[{"pid":"d1","qty":1}]',null,:'v_e3');
+select public.set_order_status('aaaaaaaa-0000-0000-0000-000000000003','preparando');
+select pg_temp.fails($q$select public.set_order_status('aaaaaaaa-0000-0000-0000-000000000003','nuevo')$q$, 'un pedido empezado no regresa a nuevo');
+select pg_temp.fails(format('select public.cancel_ext(%L,%L,null,%L)', :'v_e3', 'cliente', '3333'), 'mesero no cancela ni con el PIN del gerente');
+select pg_temp.as_dev('11');
+select pg_temp.fails($q$select public.set_order_status('aaaaaaaa-0000-0000-0000-000000000003','cancelado')$q$, 'no se cancela por otro camino sin motivo');
+select pg_temp.as_dev('0c');
+select pg_temp.fails(format('select public.cancel_ext(%L)', :'v_e3'), 'ya empezado: sin motivo no se cancela');
+select pg_temp.fails(format('select public.cancel_ext(%L,%L,%L,%L)', :'v_e3', 'otro', ' ', '3333'), '"otro" pide explicación');
+select pg_temp.ok(public.cancel_ext(:'v_e3','no_paso')->>'error' = 'pide_pin', 'ya empezado: pide PIN');
+select pg_temp.ok(public.cancel_ext(:'v_e3','no_paso',null,'2222')->>'error' = 'pin', 'el PIN del cajero no autoriza');
+select pg_temp.ok((select count(*) from public.visits where id = :'v_e3' and closed_at is null) = 1, 'con PIN incorrecto sigue activo');
+select pg_temp.ok((public.cancel_ext(:'v_e3','no_paso','esperamos 1 hora','3333')->>'lost')::numeric = 2*159, 'con PIN de gerente se cancela; la merma es solo lo ya empezado');
+select pg_temp.ok((select e->>'cancel_reason' = 'no_paso' and (e->>'cancel_lost')::numeric = 318 from jsonb_array_elements(public.get_state()->'ext') e where e->>'visit_id' = :'v_e3'), 'el panel recibe motivo y merma');
+select pg_temp.ok((public.get_state()#>>'{sales,0,total}')::numeric = :v0 + 174 + 2*159+39, 'la merma no cambia las ventas');
+select pg_temp.as_dev('0d');
+select pg_temp.ok((select data->>'autorizo' = 'gerente' and data->>'motivo' = 'no_paso' and data->>'estados' = '["preparando", "nuevo"]' from public.audit_log where action = 'cancelar_pedido_tel' and entity_id = :'v_e3'), 'queda en el registro quién autorizó, motivo y estado');
+
 reset role;
 do $$ begin raise notice 'TODAS LAS PRUEBAS PASARON'; end $$;

@@ -156,6 +156,11 @@ create table if not exists public.ext_orders (
   created_by uuid
 );
 create index if not exists ext_orders_branch_at on public.ext_orders (branch_id, created_at);
+-- Cancelación: motivo y, si cocina ya había empezado, cuánto se perdió (merma).
+alter table public.ext_orders add column if not exists cancel_reason text
+  check (cancel_reason in ('cliente','no_paso','domicilio','captura','otro'));
+alter table public.ext_orders add column if not exists cancel_note text not null default '';
+alter table public.ext_orders add column if not exists cancel_lost numeric(10,2);   -- null = cocina no había empezado
 alter table public.visits drop constraint if exists visits_method_check;
 alter table public.visits add constraint visits_method_check
   check (method in ('Efectivo','Tarjeta','Transferencia','Mixto','Dividir cuenta'));
@@ -690,7 +695,8 @@ end $$;
 -- Funciones públicas (RPC): panel del restaurante
 -- ---------------------------------------------------------------------
 -- Mesero+: nuevo/preparando/listo/entregado. Cancelar: gerente+.
--- Un pedido por teléfono ya pagado se cierra solo al entregarse.
+-- Un pedido por teléfono ya pagado se cierra solo al entregarse. Se cancela con cancel_ext y no regresa a
+-- "nuevo" (así no se puede evitar el PIN del gerente).
 create or replace function public.set_order_status(p_order_id uuid, p_status text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare o public.orders; x public.visits;
@@ -704,7 +710,8 @@ begin
   if exists (select 1 from public.tables t where t.visit_id = o.visit_id and t.status = 'pagada') then
     raise exception 'mesa_pagada'; end if;
   if x.table_no = 0 and x.closed_at is not null then raise exception 'cuenta_cerrada'; end if;
-  if x.table_no = 0 and x.paid_at is not null and p_status = 'cancelado' then raise exception 'ya_pagada'; end if;
+  if x.table_no = 0 and (p_status = 'cancelado' or (p_status = 'nuevo' and o.status <> 'nuevo')) then
+    raise exception 'estado_invalido'; end if;
   update public.orders set status = p_status, updated_at = now() where id = p_order_id;
   if x.table_no = 0 and x.paid_at is not null then perform private.close_ext_if_done(x.id); end if;
   perform private.audit('estado_pedido', 'order', p_order_id::text, o.branch_id,
@@ -840,15 +847,37 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
--- Cajero+: cancela un pedido por teléfono que no se ha pagado.
-create or replace function public.cancel_ext(p_visit_id uuid) returns jsonb
+-- Cajero+: cancela un pedido por teléfono que no se ha pagado. Si cocina ya empezó, exige motivo y PIN de
+-- gerente (o dueño), y guarda como merma el importe de lo ya empezado.
+drop function if exists public.cancel_ext(uuid);
+create or replace function public.cancel_ext(p_visit_id uuid, p_reason text default null, p_note text default null,
+                                             p_pin text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare x public.visits := private.ext_open(p_visit_id, 'cajero');
+declare x public.visits := private.ext_open(p_visit_id, 'cajero'); scope text := 'gerente:' || x.branch_id;
+        nt text := left(btrim(coalesce(p_note, '')), 200); as_owner boolean := false; ok boolean; lost numeric; st jsonb;
 begin
+  select jsonb_agg(o.status order by o.created_at),
+         sum((select sum((i.unit_price + i.extra) * i.qty) from public.order_items i where i.order_id = o.id))
+           filter (where o.status in ('preparando','listo','entregado'))
+    into st, lost from public.orders o where o.visit_id = x.id and o.status <> 'cancelado';
+  if p_reason is not null and p_reason not in ('cliente','no_paso','domicilio','captura','otro') then
+    raise exception 'motivo_invalido'; end if;
+  if lost is not null then
+    if p_reason is null or (p_reason = 'otro' and nt = '') then raise exception 'motivo_invalido'; end if;
+    if p_pin is null then return jsonb_build_object('ok', false, 'error', 'pide_pin'); end if;
+    if private.too_many_attempts(scope) then return jsonb_build_object('ok', false, 'error', 'bloqueado'); end if;
+    ok := private.check_pin(x.branch_id, 'gerente', p_pin);
+    if not ok then as_owner := private.check_pin(null, 'dueno', p_pin); ok := as_owner; end if;
+    insert into public.pin_attempts (uid, scope, ok) values (auth.uid(), scope, ok);
+    if not ok then return jsonb_build_object('ok', false, 'error', 'pin'); end if;
+  end if;
+  update public.ext_orders set cancel_reason = p_reason, cancel_note = nt, cancel_lost = lost where visit_id = x.id;
   update public.orders set status = 'cancelado', updated_at = now() where visit_id = x.id and status <> 'cancelado';
   update public.visits set closed_at = now(), cancelled = true where id = x.id;
-  perform private.audit('cancelar_pedido_tel', 'visit', x.id::text, x.branch_id);
-  return jsonb_build_object('ok', true);
+  perform private.audit('cancelar_pedido_tel', 'visit', x.id::text, x.branch_id, jsonb_build_object(
+    'motivo', p_reason, 'nota', nt, 'estados', st, 'merma', lost,
+    'autorizo', case when lost is null then null when as_owner then 'dueno' else 'gerente' end));
+  return jsonb_build_object('ok', true, 'lost', lost);
 end $$;
 
 -- Cajero+: cobra desde el panel eligiendo forma de pago y propina, sin pasar por la tablet.
@@ -961,6 +990,7 @@ begin
   staff := s.role <> 'mesa';
   select jsonb_build_object(
     'now', now(),
+    'ver', 7,                                               -- última actualización aplicada (la app la consulta)
     'session', jsonb_build_object('role', s.role, 'branch', s.branch_id, 'table', s.table_no, 'expires_at', s.expires_at),
     'tables', coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -989,6 +1019,7 @@ begin
         'name', e.name, 'phone', e.phone, 'address', e.address, 'note', e.note,
         'opened_at', v.opened_at, 'paid_at', v.paid_at, 'closed_at', v.closed_at, 'cancelled', v.cancelled,
         'method', v.method, 'tip_pct', v.tip_pct,
+        'cancel_reason', e.cancel_reason, 'cancel_note', e.cancel_note, 'cancel_lost', e.cancel_lost,
         'orders', coalesce((
           select jsonb_agg(jsonb_build_object('id', o.id, 'time', o.created_at, 'status', o.status, 'source', o.source,
             'items', coalesce((select jsonb_agg(jsonb_build_object(
@@ -1079,7 +1110,7 @@ begin
     'set_pin(smallint,text,text)','open_table()','place_order(uuid,jsonb,smallint,smallint)',
     'call_waiter(uuid,text)','set_tip(smallint)','request_bill(text)','back_to_menu()','close_table(text)',
     'set_order_status(uuid,text)','attend_call(uuid)','confirm_paid(smallint,smallint,jsonb)',
-    'place_ext(uuid,smallint,jsonb,jsonb,uuid)','update_ext(uuid,jsonb)','cancel_ext(uuid)','charge_visit(uuid,text,smallint)',
+    'place_ext(uuid,smallint,jsonb,jsonb,uuid)','update_ext(uuid,jsonb)','cancel_ext(uuid,text,text,text)','charge_visit(uuid,text,smallint)',
     'release_table(smallint,smallint)','set_sold_out(smallint,text,boolean)','get_state()']
   loop
     execute format('revoke execute on function public.%s from public, anon', f);

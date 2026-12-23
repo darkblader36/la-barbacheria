@@ -85,6 +85,15 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
     await C.evaluate(v=>act('charge_visit',{p_visit_id:v,p_method:'Efectivo',p_tip_pct:0}),pv);
     await B.evaluate(v=>srvRefresh().then(()=>{const o=extArr().find(x=>x.visitId===v).orders[0];return act('set_order_status',{p_order_id:o.id,p_status:'entregado'})}),pv);
     await wait(C,v=>extArr().find(x=>x.visitId===v).closedAt,pv);ok(true,'pagado y entregado: se cierra solo');
+    // cancelar cuando cocina ya empezó (requiere la actualización 007)
+    if(await C.evaluate(()=>S.ver>=7)){
+      await B.evaluate(()=>{capNew({kind:'ext',info:{channel:'telefono',delivery:'recoger',name:'Cancelada',phone:'',address:'',note:''}});capTap('d1');return capSend()});
+      await wait(C,()=>extActive().some(x=>x.name==='Cancelada'));
+      const cv=await C.evaluate(()=>extActive().find(x=>x.name==='Cancelada').visitId);
+      await B.evaluate(v=>srvRefresh().then(()=>act('set_order_status',{p_order_id:extArr().find(x=>x.visitId===v).orders[0].id,p_status:'preparando'})),cv);
+      ok(await C.evaluate(v=>rpc('cancel_ext',{p_visit_id:v,p_reason:'cliente'}).then(r=>r.error),cv)==='pide_pin','cancelar un pedido ya empezado pide PIN del gerente');
+      ok(await C.evaluate(([v,p])=>rpc('cancel_ext',{p_visit_id:v,p_reason:'cliente',p_pin:p}).then(r=>+r.lost),[cv,PINS.gerente])===39,'con PIN del gerente se cancela y registra la merma');
+    }else console.log('--  el servidor aún no tiene la actualización 007: se omite cancelar con PIN');
   }else console.log('--  el servidor aún no tiene la actualización 006: se omite teléfono');
   await C.evaluate(()=>rpc('release_table',{p_branch:9,p_table:2}));await wait(C,()=>S.branches[9][2].status==='libre');
   // una sola tablet por mesa

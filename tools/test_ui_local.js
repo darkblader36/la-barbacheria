@@ -88,15 +88,29 @@ async function flow(m,c,tag){
   await m.evaluate(()=>capNew({kind:'ext',info:{channel:'telefono',delivery:'recoger',name:'Beto',phone:'',address:'',note:''}}));
   await m.click('[data-p=d6]');await m.click('#cpBar');await m.click('#capGo');await wait(c,()=>extActive().length===1&&extActive()[0].folio===2);
   await tab(c,'Teléfono');await c.click('.xcard:has-text("Beto")');await c.click('#modalRoot .btn:has-text("Cancelar")');await c.click('text=Sí, continuar');
-  await wait(c,()=>extActive().length===0&&extArr()[1].cancelled);ok(true,tag+': se cancela uno sin pagar');await shot(c,tag+'-9-terminados');
+  await wait(c,()=>extActive().length===0&&extArr()[1].cancelled);ok(true,tag+': se cancela uno sin pagar');
+  // cancelar cuando cocina ya empezó: motivo, PIN de gerente y merma
+  await m.evaluate(()=>capNew({kind:'ext',info:{channel:'telefono',delivery:'recoger',name:'Eva',phone:'',address:'',note:''}}));
+  await m.click('[data-p=d1]');await m.click('#cpBar');await m.click('#capGo');await wait(m,()=>extActive().length===1);
+  await tab(m,'Pedidos');await m.click('.ticket:has-text("Eva") >> text=Empezar a preparar');await wait(c,()=>extActive().length===1&&extActive()[0].orders[0].status==='preparando');
+  await tab(c,'Teléfono');await c.click('.xcard:has-text("Eva")');await c.click('#modalRoot .btn:has-text("Cancelar")');
+  ok(await c.locator('.mf .btn:has-text("Elige el motivo")').isDisabled()&&await c.locator('text=No se encontró el domicilio').count()===0,tag+': ya empezado, exige motivo (solo los que aplican)');
+  await c.click('.choice:has-text("Otro motivo")');await c.click('text=Pedir PIN del gerente');await c.waitForSelector('.toast:has-text("Explica el motivo")');
+  await c.fill('#cxNote','se fue');await c.click('.choice:has-text("No pasó por él")');ok(await c.inputValue('#cxNote')==='se fue',tag+': cambiar motivo no borra el comentario');await shot(c,tag+'-11-motivo');
+  await c.click('text=Pedir PIN del gerente');const pin=async v=>{for(const d of v)await c.click(`#pinBox [data-k="${d}"]`);if(tag==='servidor')await c.click('#pinBox [data-k="✓"]')};
+  await pin('2222');await c.waitForSelector('.toast:has-text("PIN incorrecto"), .shake');await c.waitForFunction(()=>!document.querySelector('.shake'));ok(await c.evaluate(()=>extActive().length)===1,tag+': con PIN incorrecto no se cancela');
+  await pin(tag==='servidor'?'3333':'1234');await wait(c,()=>extActive().length===0&&extArr()[2].lost===39);ok(true,tag+': con PIN del gerente se cancela y guarda la merma');
+  await c.click('.xcard:has-text("Eva")');ok(/No pasó por él · se fue[\s\S]*Merma: \$39/.test(await c.locator('.modal').innerText()),tag+': el detalle muestra motivo y merma');await c.evaluate(()=>closeModal());
+  await shot(c,tag+'-9-terminados');
   await wait(c,()=>S.sales[0].tickets===2);
   ok(await c.evaluate(()=>S.sales[0].total===336+69+49&&S.sales[0].extTotal===118&&S.sales[0].extTickets===1),tag+': las ventas del día suman mesa y teléfono, sin el cancelado');
-  await tab(c,'Resumen');await shot(c,tag+'-10-resumen');
+  await tab(c,'Resumen');ok(/Merma[\s\S]*\$39[\s\S]*1 · No pasó por él/.test(await c.locator('#sBody').innerText()),tag+': el resumen muestra la merma del día');await shot(c,tag+'-10-resumen');
 }
 (async()=>{
   await sql("select private.admin_set_pin(0::smallint,'mesero','1111'),private.admin_set_pin(0::smallint,'cajero','2222'),private.admin_set_pin(0::smallint,'gerente','3333'),private.admin_set_pin(null,'dueno','9090')");
   const b=await chromium.launch();
   try{
+    const demo=(async()=>{const X=await device(b,'demo',PHONE,'demo');await X.evaluate(()=>{L.branch=0;L.demo=false;startRole('staff')});await flow(X,X,'demo');})();demo.catch(()=>{});   // a la par del flujo con servidor
     const M=await device(b,'mesero',PHONE),C=await device(b,'cajero',{width:1100,height:800}),A=await device(b,'tablet',{width:1100,height:800});
     await login(M,'mesero','1111');await login(C,'cajero','2222');await wait(M,()=>S.extOn&&SRV.role==='mesero');await wait(C,()=>S.extOn&&SRV.role==='cajero');
     await flow(M,C,'servidor');
@@ -112,12 +126,11 @@ async function flow(m,c,tag){
     ok(await A.evaluate(()=>!extActive().length&&!S.extOn),'la tablet no recibe pedidos por teléfono');
     // dueño
     const D=await device(b,'dueño',PHONE);await login(D,'dueno','9090');await wait(D,()=>SRV.role==='dueno'&&S.sales[0].tickets===2);
-    ok(/Por teléfono, cobrado\s*\$118/.test(await D.locator('.o-card >> nth=0').innerText()),'el dueño ve lo cobrado por teléfono');await shot(D,'dueno');
+    ok(/Por teléfono, cobrado\s*\$118/.test(await D.locator('.o-card >> nth=0').innerText()),'el dueño ve lo cobrado por teléfono');ok(/Merma[\s\S]*\$39/.test(await D.locator('.o-card >> nth=0').innerText()),'el dueño ve la merma');await shot(D,'dueno');
     // servidor sin la actualización 006: el panel sigue como antes
     await M.evaluate(()=>{const o=rpc;rpc=async(f,a)=>{const r=await o(f,a);if(f==='get_state')delete r.ext;return r}});await wait(M,()=>!S.extOn);
     ok(await M.locator('#sTabs >> text=Teléfono').count()===0&&await M.evaluate(()=>{tableDetail(5);return document.querySelector('#modalRoot').innerText.includes('Agregar al pedido')}),'sin la actualización 006 se oculta Teléfono y sí se puede tomar pedido en mesa');
-    // demo
-    const X=await device(b,'demo',PHONE,'demo');await X.evaluate(()=>{L.branch=0;L.demo=false;startRole('staff')});await flow(X,X,'demo');
+    await demo;
     ok(errs.length===0,'sin errores de JavaScript '+errs.join(' | '));
     console.log(`  PANTALLAS: ${N} VERIFICACIONES PASARON`);
   }catch(e){for(const c of b.contexts())for(const p of c.pages())if(process.env.LB_SHOTS)await p.screenshot({path:path.join(process.env.LB_SHOTS,'fallo-'+Math.random().toString(36).slice(2,6)+'.png')}).catch(()=>{});throw e}

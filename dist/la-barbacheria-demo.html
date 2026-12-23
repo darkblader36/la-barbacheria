@@ -493,7 +493,7 @@ const ERR={sin_sesion:"La sesión terminó. Entra de nuevo con tu PIN.",sin_perm
   propina_fija:"La propina ya quedó fija.",sin_pedidos:"La mesa no tiene pedidos.",estado_invalido:"La mesa cambió de estado. Intenta de nuevo.",mesa_pagada:"La mesa ya está pagada.",
   pedido_cancelado:"El pedido fue cancelado.",bloqueado:"Demasiados intentos. Espera 10 minutos.",pin:"PIN incorrecto.",codigo:"Código incorrecto.",no_pagada:"El pago aún no se confirma en el panel del restaurante.",
   mesa_invalida:"Mesa no válida.",sucursal_invalida:"Sucursal no válida.",mesa_vinculada:"Esa mesa ya tiene una tablet vinculada.",
-  requiere_dueno:"Para mover una cuenta a otra sucursal se necesita el PIN del dueño.",destino_ocupado:"La mesa elegida tiene una cuenta abierta.",visita_inexistente:"La cuenta ya no existe.",sin_cuenta:"Esta mesa no tiene una cuenta abierta.",ya_pagada:"Esa cuenta ya está pagada.",cuenta_cerrada:"Ese pedido ya está terminado.",falta_nombre:"Escribe el nombre del cliente.",falta_direccion:"Escribe la dirección de entrega.",datos_invalidos:"Revisa los datos del cliente.",metodo_invalido:"Elige la forma de pago.",propina_invalida:"La propina debe ser de 0 a 100%.",pedido_vacio_o_muy_grande:"El pedido está vacío o es demasiado grande.",mesa_invalida:"Elige otra mesa."};
+  requiere_dueno:"Para mover una cuenta a otra sucursal se necesita el PIN del dueño.",destino_ocupado:"La mesa elegida tiene una cuenta abierta.",visita_inexistente:"La cuenta ya no existe.",sin_cuenta:"Esta mesa no tiene una cuenta abierta.",ya_pagada:"Esa cuenta ya está pagada.",cuenta_cerrada:"Ese pedido ya está terminado.",falta_nombre:"Escribe el nombre del cliente.",falta_direccion:"Escribe la dirección de entrega.",motivo_invalido:"Elige el motivo de la cancelación.",datos_invalidos:"Revisa los datos del cliente.",metodo_invalido:"Elige la forma de pago.",propina_invalida:"La propina debe ser de 0 a 100%.",pedido_vacio_o_muy_grande:"El pedido está vacío o es demasiado grande.",mesa_invalida:"Elige otra mesa."};
 const isNet=e=>!(e&&e.code)&&/fetch|network|load failed|timeout|conexi/i.test(String(e&&(e.message||e)));
 function errText(e){const m=String(e&&(e.message||e.error||e)||"");const k=ERR[m]?m:Object.keys(ERR).find(k=>m.includes(k));if(k)return ERR[k];
   if(isNet(e))return "Sin conexión con el servidor. Revisa el internet.";return "Error del servidor: "+m.slice(0,80)}
@@ -512,10 +512,10 @@ function setNet(ok){SRV.netOk=ok;const n=$("net");if(!n)return;n.classList.toggl
   n.textContent=ok?"● En línea":"● Sin conexión"+((L.outbox||[]).length?` · ${L.outbox.length} pedido(s) por enviar`:"")}
 const msOf=x=>x?Date.parse(x):null;
 /* convierte get_state() del servidor a la misma forma que usa la demo */
-const ordersOf=x=>(x.orders||[]).filter(o=>o.status!=="cancelado").map(o=>({id:o.id,time:msOf(o.time),status:o.status,src:o.source,
+const ordersOf=x=>(x.orders||[]).filter(o=>x.cancelled||o.status!=="cancelado").map(o=>({id:o.id,time:msOf(o.time),status:o.status,src:o.source,
   items:(o.items||[]).map(i=>({pid:i.pid,name:i.name,cat:i.cat,price:+i.price,extra:+i.extra,qty:i.qty,opts:i.opts||[],note:i.note||""}))}));
 function srvApply(st){
-  const s={branches:{},off:{},sales:{},ext:{},extOn:Array.isArray(st.ext)}; /* extOn: el servidor ya tiene la actualización 006 */
+  const s={branches:{},off:{},sales:{},ext:{},extOn:Array.isArray(st.ext),ver:st.ver||0}; /* extOn: el servidor ya tiene la actualización 006 */
   const ensure=i=>{if(!s.branches[i]){s.branches[i]={};for(let t=1;t<=TABLES;t++)s.branches[i][t]=blankTable();s.sales[i]={total:0,tickets:0,tips:0,desserts:0}}return s.branches[i]};
   BRANCHES.forEach((_,i)=>ensure(i));ensure(L.branch);
   (st.tables||[]).forEach(x=>{const b=ensure(x.branch);
@@ -523,7 +523,7 @@ function srvApply(st){
       orders:ordersOf(x),
       calls:(x.calls||[]).map(c=>({id:c.id,time:msOf(c.time),reason:c.reason}))}});
   (st.ext||[]).forEach(x=>(s.ext[x.branch]=s.ext[x.branch]||[]).push({visitId:x.visit_id,folio:x.folio,channel:x.channel,delivery:x.delivery,name:x.name,phone:x.phone,address:x.address,note:x.note,
-    openedAt:msOf(x.opened_at),paidAt:msOf(x.paid_at),closedAt:msOf(x.closed_at),cancelled:x.cancelled,method:x.method,tipPct:x.tip_pct??0,orders:ordersOf(x)}));
+    openedAt:msOf(x.opened_at),paidAt:msOf(x.paid_at),closedAt:msOf(x.closed_at),cancelled:x.cancelled,method:x.method,tipPct:x.tip_pct??0,reason:x.cancel_reason||null,reasonNote:x.cancel_note||"",lost:x.cancel_lost==null?null:+x.cancel_lost,orders:ordersOf(x)}));
   (st.sold_out||[]).forEach(o=>{if(o.branch===L.branch)s.off[o.pid]=true});
   Object.entries(st.sales||{}).forEach(([b,v])=>{s.sales[b]={total:+v.total,tickets:+v.tickets,tips:+v.tips,desserts:+v.desserts,extTotal:+v.ext_total||0,extTickets:+v.ext_tickets||0}});
   /* pedidos de esta tablet que aún no llegan al servidor (sin internet) */
@@ -1039,7 +1039,7 @@ function renderStaff(){
       <div class="stat"><small>Propinas</small><b class="money">${fmt(s.tips)}</b></div>
       <div class="stat"><small>Postres vendidos</small><b>${s.desserts}</b></div>
       ${extOn()?`<div class="stat"><small>De esas ventas, por teléfono o mensaje</small><b class="money">${fmt(s.extTotal||0)}</b><small>${s.extTickets||0} pedido(s) cobrado(s)</small></div>`:""}
-      <div class="stat"><small>Mesas abiertas</small><b>${open.length} · ${fmt(openTot)}</b></div></div>
+      <div class="stat"><small>Mesas abiertas</small><b>${open.length} · ${fmt(openTot)}</b></div>${canRole("cajero")?wasteH(L.branch,"stat"):""}</div>
       ${srv()?(canRole("cajero")?"":`<p class="note">Las ventas del día solo las ven cajero, gerente y dueño.</p>`):`<button class="btn" onclick="ask('¿Borrar todos los datos del demo?',()=>{LS.removeItem(KEY);S=load();save()})">🗑️ Reiniciar datos del demo</button>`}`;
   }
 }
@@ -1051,7 +1051,7 @@ function renderOwner(){
     const openSub=open.reduce((a,t)=>a+totals(t).sub,0);
     const ex=(S.ext[i]||[]).filter(x=>!x.closedAt),exDue=ex.filter(x=>!x.paidAt).reduce((a,x)=>a+totals(x).sub,0);
     const kitchen=tabs.concat(ex).reduce((a,t)=>a+t.orders.filter(o=>o.status==="nuevo"||o.status==="preparando").length,0);
-    return {b,s,open:open.length,openSub,kitchen,ex:ex.length,exDue,bill:tabs.filter(t=>t.status==="cuenta").length};
+    return {i,b,s,open:open.length,openSub,kitchen,ex:ex.length,exDue,bill:tabs.filter(t=>t.status==="cuenta").length};
   });
   const tot=rows.reduce((a,r)=>a+r.s.total,0),tips=rows.reduce((a,r)=>a+r.s.tips,0),tk=rows.reduce((a,r)=>a+r.s.tickets,0),openAll=rows.reduce((a,r)=>a+r.openSub,0);
   const max=Math.max(1,...rows.map(r=>r.s.total+r.openSub));
@@ -1062,7 +1062,7 @@ function renderOwner(){
       <div class="o-kv"><div><small>Mesas ocupadas</small><b>${r.open} / ${TABLES}</b></div><div><small>En curso</small><b class="money">${fmt(r.openSub)}</b></div>
       <div><small>Pedidos en cocina</small><b>${r.kitchen}</b></div><div><small>Piden la cuenta</small><b>${r.bill}</b></div>
       <div><small>Cuentas cerradas</small><b>${r.s.tickets}</b></div><div><small>Propinas</small><b class="money">${fmt(r.s.tips)}</b></div>
-      ${extOn()?`<div><small>Por teléfono, cobrado</small><b class="money">${fmt(r.s.extTotal||0)}</b></div><div><small>Por teléfono, por cobrar</small><b class="money">${fmt(r.exDue)}</b></div>`:""}</div></div>`).join("")}</div>
+      ${extOn()?`<div><small>Por teléfono, cobrado</small><b class="money">${fmt(r.s.extTotal||0)}</b></div><div><small>Por teléfono, por cobrar</small><b class="money">${fmt(r.exDue)}</b></div>${wasteH(r.i,"")}`:""}</div></div>`).join("")}</div>
     <p class="note center">${srv()?"En vivo desde el servidor: se actualiza solo con la actividad de las 3 sucursales.":"En el demo, las cifras se actualizan con la actividad de este dispositivo. Con el servidor en tiempo real, el dueño las verá desde su celular al instante."}</p>`;
 }
 function advance(n,oid,st){
@@ -1229,7 +1229,7 @@ function extState(x){
   return ["Entregado, falta cobrar","nuevo"];
 }
 function renderExt(B){
-  const card=x=>{const [l,c]=extState(x);return `<button class="xcard ${x.closedAt?"done":""}" onclick="extDetail('${x.visitId}')"><div class="grow"><b style="font-size:18px">#${x.folio} · ${esc(x.name)}</b><br><small style="color:var(--mut)">${CHAN[x.channel]} · ${DELI[x.delivery]} · ${hhmm(x.openedAt)}${x.phone?" · "+esc(x.phone):""}</small><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><span class="status st-${c}">${l}</span>${x.paidAt?`<span class="status st-listo">Pagado</span>`:""}</div></div><b class="money" style="font-size:18px">${x.cancelled?"":fmt(totals(x).total)}</b></button>`};
+  const card=x=>{const [l,c]=extState(x);return `<button class="xcard ${x.closedAt?"done":""}" onclick="extDetail('${x.visitId}')"><div class="grow"><b style="font-size:18px">#${x.folio} · ${esc(x.name)}</b><br><small style="color:var(--mut)">${CHAN[x.channel]} · ${DELI[x.delivery]} · ${hhmm(x.openedAt)}${x.phone?" · "+esc(x.phone):""}</small><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><span class="status st-${c}">${l}${x.cancelled&&x.reason?" · "+(REASON[x.reason]||""):""}</span>${x.paidAt?`<span class="status st-listo">Pagado</span>`:""}</div></div><b class="money" style="font-size:18px">${x.cancelled?"":fmt(totals(x).total)}</b></button>`};
   const act=extActive(),done=extArr().filter(x=>x.closedAt&&isToday(x.closedAt)).reverse();
   B.innerHTML=`<button class="btn pri big" style="width:100%;margin-bottom:14px" onclick="extForm()">➕ Nuevo pedido</button><p class="center" style="color:var(--mut);margin:-4px 0 14px;font-size:14px">Para llamadas y mensajes. No ocupa mesa.</p>`+
     (act.length?act.map(card).join(""):`<p class="center" style="color:var(--mut);margin:26px 0">No hay pedidos activos.</p>`)+
@@ -1269,18 +1269,55 @@ function extDetail(vid){
   const x=extArr().find(e=>e.visitId===vid);if(!x)return closeModal();
   const tt=totals(x),[l,c]=extState(x),edit=!x.paidAt&&!x.closedAt;
   modal(`<div class="modal"><div class="mh"><h3>#${x.folio} · ${esc(x.name)}</h3><button class="x" onclick="closeModal()">✕</button></div>
-  <div class="mb"><p style="margin:0;line-height:1.6"><span class="status st-${c}">${l}</span>${x.paidAt?` <span class="status st-listo">Pagado · ${esc(x.method)}</span>`:""}<br>${CHAN[x.channel]} · ${DELI[x.delivery]} · ${hhmm(x.openedAt)}${x.phone?`<br>Teléfono: <b style="user-select:text;-webkit-user-select:text">${esc(x.phone)}</b>`:""}${x.address?`<br>Dirección: <b style="user-select:text;-webkit-user-select:text">${esc(x.address)}</b>`:""}${x.note?`<br>📝 ${esc(x.note)}`:""}</p>
+  <div class="mb"><p style="margin:0;line-height:1.6"><span class="status st-${c}">${l}</span>${x.paidAt?` <span class="status st-listo">Pagado · ${esc(x.method)}</span>`:""}<br>${CHAN[x.channel]} · ${DELI[x.delivery]} · ${hhmm(x.openedAt)}${x.phone?`<br>Teléfono: <b style="user-select:text;-webkit-user-select:text">${esc(x.phone)}</b>`:""}${x.address?`<br>Dirección: <b style="user-select:text;-webkit-user-select:text">${esc(x.address)}</b>`:""}${x.note?`<br>📝 ${esc(x.note)}`:""}${x.cancelled&&x.reason?`<br>Motivo: <b>${REASON[x.reason]||esc(x.reason)}</b>${x.reasonNote?` · ${esc(x.reasonNote)}`:""}`:""}${x.cancelled&&x.lost!=null?`<br>Merma: <b class="money">${fmt(x.lost)}</b>`:""}</p>
     ${allItems(x).map(i=>`<div class="line"><div class="grow">${i.qty}× ${esc(i.name)}${i.opts.length?`<small>${esc(i.opts.join(" · "))}</small>`:""}${i.note?`<small style="color:var(--yel)">📝 ${esc(i.note)}</small>`:""}</div><span class="money">${fmt(lineTotal(i))}</span></div>`).join("")}
     ${x.cancelled?"":`${x.tipPct?`<div class="tot"><span>Subtotal</span><span class="money">${fmt(tt.sub)}</span></div><div class="tot"><span>Propina (${x.tipPct}%)</span><span class="money">${fmt(tt.tip)}</span></div>`:""}<div class="tot big"><span>Total</span><span class="money">${fmt(tt.total)}</span></div>`}
     ${edit&&!canRole("cajero")?`<p class="note" style="margin-top:4px">Cobrar y cancelar: cajero o gerente.</p>`:""}</div>
   ${edit?`<div class="mf wrap">${canRole("cajero")?`<button class="btn ok big" style="flex:1 1 100%" onclick="chargeOpen('x${vid}')">💰 Cobrar</button>`:""}
     <button class="btn" style="flex:1" onclick="capNew({kind:'ext',visitId:'${vid}'})">Agregar</button><button class="btn" style="flex:1" onclick="extForm('${vid}')">✏️ Datos</button>
-    ${canRole("cajero")?`<button class="btn" style="flex:1" onclick="XF.vid='${vid}';ask('¿Cancelar este pedido? Ya no se prepara ni se cobra.',()=>extCancel(XF.vid))">Cancelar</button>`:""}</div>`:""}</div>`);
+    ${canRole("cajero")?`<button class="btn" style="flex:1" onclick="cancelOpen('${vid}')">Cancelar</button>`:""}</div>`:""}</div>`);
   liveModal=()=>extDetail(vid);
 }
-function extCancel(vid){
-  if(srv())return act("cancel_ext",{p_visit_id:vid}).then(r=>r&&toast("Pedido cancelado"));
-  const x=extArr().find(e=>e.visitId===vid);x.orders=[];x.cancelled=true;x.closedAt=now();save();toast("Pedido cancelado");
+/* ---------- cancelar: si cocina ya empezó pide motivo y PIN del gerente, y queda como merma ---------- */
+const REASON={cliente:"El cliente canceló",no_paso:"No pasó por él",domicilio:"No se encontró el domicilio",captura:"Error al capturar",otro:"Otro motivo"};
+const extStarted=x=>x.orders.filter(o=>o.status!=="nuevo");
+const lostOf=x=>extStarted(x).flatMap(o=>o.items).reduce((a,i)=>a+lineTotal(i),0);
+const CX={};
+function cancelOpen(vid){
+  const x=extArr().find(e=>e.visitId===vid);if(!x)return;
+  Object.assign(CX,{vid,r:null,note:""});
+  if(!extStarted(x).length||(srv()&&S.ver<7))return ask("¿Cancelar este pedido? Ya no se prepara ni se cobra.",()=>cancelGo());
+  cancelDraw();
+}
+function cancelDraw(){
+  const x=extArr().find(e=>e.visitId===CX.vid);if(!x||x.closedAt)return closeModal();
+  const no=x.delivery==="domicilio"?"no_paso":"domicilio";
+  modal(`<div class="modal"><div class="mh"><h3>Cancelar #${x.folio} · ${esc(x.name)}</h3><button class="x" onclick="closeModal()">✕</button></div>
+  <div class="mb"><p style="margin:0;color:var(--yel);font-weight:600">Cocina ya empezó este pedido. Se registra como merma: ${fmt(lostOf(x))}.</p>
+    <div class="opt-h">¿Por qué se cancela?</div><div class="choices">${Object.entries(REASON).filter(([k])=>k!==no).map(([k,l])=>`<button class="choice ${CX.r===k?"on":""}" onclick="CX.r='${k}';cancelDraw()">${l}</button>`).join("")}</div>
+    <label class="fld">${CX.r==="otro"?"Explica el motivo":"Comentario (opcional)"}<input id="cxNote" maxlength="200" autocomplete="off" value="${esc(CX.note)}" oninput="CX.note=this.value"></label></div>
+  <div class="mf"><button class="btn" onclick="extDetail(CX.vid)">Volver</button><button class="btn pri big" style="flex:1" ${CX.r?"":"disabled"} onclick="cancelPin()">${CX.r?"🔒 Pedir PIN del gerente":"Elige el motivo"}</button></div></div>`);
+}
+function cancelPin(){
+  if(CX.r==="otro"&&!CX.note.trim())return toast("Explica el motivo.","#e5322d");
+  askPin(()=>srv()?cancelDone():cancelGo(),"PIN del gerente para cancelar",srv()?async v=>{
+    try{const r=await rpc("cancel_ext",{p_visit_id:CX.vid,p_reason:CX.r,p_note:CX.note.trim(),p_pin:v});return r&&r.ok?true:(ERR[r&&r.error]||ERR.pin)}catch(e){return errText(e)}}:STAFF_PIN);
+}
+function cancelDone(){toast("Pedido cancelado");srvRefresh()}
+async function cancelGo(){
+  if(srv()){
+    const r=await act("cancel_ext",{p_visit_id:CX.vid});if(!r)return;
+    if(r.ok)return toast("Pedido cancelado");
+    return cancelDraw(); /* cocina empezó justo antes */
+  }
+  const x=extArr().find(e=>e.visitId===CX.vid);if(!x||x.closedAt)return;
+  Object.assign(x,{lost:extStarted(x).length?lostOf(x):null,reason:CX.r,reasonNote:CX.note.trim(),cancelled:true,closedAt:now()});save();toast("Pedido cancelado");
+}
+/* merma del día: pedidos por teléfono cancelados después de que cocina empezó */
+function wasteH(b,cls){
+  const l=(S.ext[b]||[]).filter(x=>x.cancelled&&x.lost!=null&&isToday(x.closedAt));if(!l.length)return "";
+  const by=Object.entries(l.reduce((a,x)=>(a[x.reason]=(a[x.reason]||0)+1,a),{})).map(([k,n])=>`${n} · ${REASON[k]||k}`).join("<br>");
+  return `<div class="${cls}" style="grid-column:1/-1"><small>Merma por cancelaciones (no suma a ventas)</small><b class="money" style="color:var(--red)">${fmt(l.reduce((a,x)=>a+x.lost,0))}</b><small>${by}</small></div>`;
 }
 /* demo: pagado y todo entregado = terminado (en el servidor lo hace close_ext_if_done) */
 function extDone(x){if(x.paidAt&&x.orders.every(o=>o.status==="entregado"))x.closedAt=now()}
