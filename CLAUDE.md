@@ -30,7 +30,8 @@ img/                       fotos de demostración (Unsplash) y img/CREDITS.md co
 dist/                      versión de un solo archivo para el celular (generada)
 tools/build_single.py      genera dist/
 tools/gen_menu_seed.py     genera supabase/seed_menu.sql desde MENU de index.html
-tools/test_server.sh       prueba el esquema en un Postgres local (86 pruebas; LB_BASE=<commit> prueba las migraciones)
+tools/test_server.sh       prueba el esquema en un Postgres local (119 pruebas; LB_BASE=<commit> prueba las migraciones; LB_UI=1 prueba las pantallas)
+tools/test_ui_local.js     pantallas reales contra el Postgres local, sin Supabase (46 verificaciones; la llama LB_UI=1 tools/test_server.sh)
 tools/test_e2e.js          prueba de punta a punta contra Supabase (sucursal de pruebas)
 vendor/supabase.js         librería oficial supabase-js (MIT), incluida para no depender de otro sitio
 supabase/schema.sql        tablas, RLS, funciones del negocio y tiempo real
@@ -49,8 +50,11 @@ Sin base de datos todavía. Forma del objeto guardado en `lb_demo_v1`:
 {
   branches: { "0".."2": { "1".."12": Mesa } },   // 0 Hidalgo, 1 Morelos, 2 Fuentes
   off:      { [productId]: true },               // productos agotados
-  sales:    { "0".."2": { total, tickets, tips, desserts } }
+  sales:    { "0".."2": { total, tickets, tips, desserts, extTotal, extTickets } },
+  ext:      { "0".."2": [ PedidoTel ] }            // teléfono o mensaje
 }
+
+PedidoTel = { visitId, folio, channel, delivery, name, phone, address, note, openedAt, paidAt, closedAt, cancelled, method, tipPct, orders }
 
 Mesa = {
   status: "libre" | "ocupada" | "cuenta" | "pagada",
@@ -65,6 +69,7 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 
 ### Servidor (`supabase/schema.sql`)
 - Tablas: `branches`, `tables` (estado actual), `visits` (de abrir a liberar la mesa: propina, método, totales), `orders`, `order_items`, `calls`, `payments`, `visit_secrets` (código de cierre, solo personal), `menu_items`, `menu_extras`, `sold_out` (por sucursal), `role_pins` (hash), `sessions` (dispositivo → rol), `pin_attempts`, `audit_log`.
+- `ext_orders`: datos del cliente de pedidos por teléfono o mensaje. Cada uno es una `visit` con `table_no = 0` (sin fila en `tables`), así entra solo en las ventas del día. Se cierra cuando está pagado y entregado.
 - Roles: `mesa` (tablet vinculada), `mesero`, `cajero`, `gerente`, `dueno`. PIN por rol y sucursal; el del dueño es global.
 - Las tablas solo se leen (RLS por rol y sucursal). Todo cambio pasa por funciones RPC que validan, calculan precios y totales, y escriben en `audit_log`.
 - `get_state()` devuelve todo lo visible para el dispositivo, con forma parecida al estado de la demo.
@@ -82,12 +87,13 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - Panel del restaurante: pedidos en tres columnas (nuevos, en preparación, listos), alertas con sonido, mapa de mesas, cobro, agotados y resumen.
 - Cierre de mesa con código de 4 dígitos.
 - Modo kiosco: la tablet no sale del menú. Menú secreto: mantener el logo 5 segundos + PIN del gerente (pasar la cuenta a otra mesa, cambiar la tablet de mesa o sucursal, recargar, desvincular).
+- Personal captura pedidos: en Mesas → mesa → "✍️ Tomar pedido" (cliente que no usa la tablet), y en la pestaña "📞 Teléfono" (llamadas y mensajes: nombre, teléfono, para recoger o a domicilio, nota; folio del día). Captura: mesero o más. Cobrar (con forma de pago y propina) y cancelar: cajero o más.
 - Vista del dueño: recaudado del día por sucursal, mesas abiertas, propinas y ticket promedio (solo dentro del mismo dispositivo).
 - Diálogos propios (no los del navegador) y funcionamiento aunque el navegador bloquee el almacenamiento.
 - Servidor (integrado a `main`): Supabase instalado; cada dispositivo elige Demo o Restaurante (servidor); la app funciona en modo servidor con PIN por rol, vinculación de tablets y tiempo real entre dispositivos, probado con tres dispositivos simulados.
 
 ## Servidor: avances (rama `feature/servidor`)
-- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, hoy 86 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
+- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, hoy 119 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
 - [x] **Avance 2:** modo por dispositivo en `index.html`: "Demo" (localStorage, igual que antes) o "Restaurante (servidor)". En modo servidor no se escribe `lb_demo_v1`.
 - [x] **Avance 3:** acceso con PIN verificado por el servidor (mesero, cajero, gerente por sucursal; dueño global) y vinculación de tablets con PIN de gerente. El rol lo dicta el servidor y sobrevive a recargas. Salir pide PIN.
 - [x] **Avance 4:** tiempo real por sucursal (Supabase Realtime, aviso en ~1 s) con lectura de respaldo cada 20 s; indicador "En línea / Sin conexión"; bandeja de pedidos por enviar que se reintenta sin duplicar.
@@ -97,15 +103,16 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - [x] **Cambio de lugar de clientes y logo:** la tablet de la mesa destino avisa "Aquí está tu cuenta" con botón para verla; el logo ya no abre el menú de imagen (descargar / abrir en pestaña) al mantenerlo presionado en iPhone ni Android.
 - [x] **Pasar la cuenta desde la tablet:** el menú del gerente de la tablet tiene "📤 Pasar la cuenta a otra mesa" (clientes que se cambian de mesa; la tablet se queda) además de "🔁 Cambiar esta tablet de mesa o sucursal" (la tablet se mueve con su cuenta). Aplicado en Supabase (`supabase/migrations/004_pasar_cuenta.sql`), probado e integrado a `main`.
 - [x] **Mesa abierta sin pedidos:** al tocar la bienvenida la tablet abre la mesa; si no tiene pedidos, llamados ni pagos, cuenta como libre al pasar o mover una cuenta (la apertura vacía se cancela y queda en `audit_log` como `cancelar_mesa_vacia`). Aplicado en Supabase (`supabase/migrations/005_mesa_vacia.sql`), probado e integrado a `main`.
+- [ ] **Pedidos capturados por el personal** (rama `feature/pedidos-personal`, integrado a `main`): tomar pedido en mesa ya funciona. La pestaña Teléfono y el cobro con forma de pago aparecen solos al aplicar `supabase/migrations/006_pedidos_personal.sql` en Supabase (la app lo detecta con `get_state().ext`). **Falta:** aplicarla y repetir `tools/test_e2e.js`, que entonces también prueba teléfono.
 - [ ] **Avance 5:** prueba en dispositivos reales (un iPhone y dos Android: tablet de mesa, panel y dueño).
 - Proyecto Supabase `La Barbacheria` (us-east-1): esquema, menú, PIN de las 3 sucursales y acceso anónimo listos. La URL y la clave *publishable* están en `index.html` (son públicas).
-- Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (42 verificaciones con cuatro dispositivos simulados: vinculación, una tablet por mesa, menú secreto, cambio de mesa con su cuenta, mover mesa por cajero con aviso en la tablet de origen y en la de destino, pasar la cuenta desde el menú del gerente, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
+- Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (43 verificaciones, 47 con la actualización 006, con cuatro dispositivos simulados: vinculación, una tablet por mesa, menú secreto, cambio de mesa con su cuenta, mover mesa por cajero con aviso en la tablet de origen y en la de destino, pasar la cuenta desde el menú del gerente, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
 - Pendiente: probar la vista del dueño con su PIN real; revocar el token de la API de Supabase.
 
 ## Pendiente, en orden
 1. **Servidor en tiempo real**: base de datos, sincronización entre tablets, panel y dueño, y acceso por PIN y rol. *Opus, esfuerzo medio. Prerrequisito de todo lo siguiente. En curso (ver avances arriba).*
 2. **Funcionamiento sin internet**: PWA con service worker y cola local de pedidos que se sincroniza al volver la conexión. *Opus, esfuerzo medio. Requiere el punto 1.* **Decisión tomada:** en cada sucursal, router con respaldo automático 4G/5G (unos 1,000 a 1,500 MXN más plan de datos), porque mantiene a tablets, panel y dueño conectados en tiempo real desde cualquier lugar. Revisar antes la señal celular de cada local. Una mini PC local queda como opción futura solo si se necesita operar sin internet ni red celular.
-3. **Admin con pedidos de mesa**: el personal captura pedidos de clientes que no usan la tablet, y todas las ventas quedan registradas. *Sonnet, esfuerzo medio.*
+3. ~~**Admin con pedidos de mesa**~~: hecho (ver avances). Falta solo aplicar la actualización 006 en Supabase.
 4. **Registro de cambios y permisos por empleado**: quién modificó o canceló cada pedido, y qué puede hacer cada rol (mesero, cajero, gerente). *Sonnet, esfuerzo medio.*
 5. **Corte de caja**: apertura y cierre de turno, efectivo contra tarjeta, faltantes y sobrantes. *Sonnet, esfuerzo medio.*
 6. **Tickets**: ticket de cuenta con código QR de autofactura, y comanda para cocina. Impresión desde el navegador en 58 u 80 mm. *Sonnet, esfuerzo medio.*
@@ -113,7 +120,7 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 8. **Descuentos y cortesías** con autorización de gerente. *Sonnet, esfuerzo bajo a medio.*
 9. **Cambiar, unir y dividir mesas** desde el panel. *Sonnet, esfuerzo medio.*
 10. **Reportes** por producto, hora y sucursal, y vista del dueño en tiempo real desde su celular. *Sonnet, esfuerzo medio. Depende del punto 1.*
-11. **Pedidos para llevar**. *Pendiente de decisión.*
+11. **Pedidos para llevar**: los de teléfono y mensaje ya están. *Por decidir: costo de envío a domicilio.*
 12. **Menú real**: nombres, descripciones, precios, salsas y fotos propias. *Haiku, esfuerzo bajo. Puede hacerse en cualquier momento.*
 
 ## Datos que faltan del restaurante

@@ -191,5 +191,63 @@ select pg_temp.ok((select count(*) from public.audit_log where action in ('mover
 reset role;
 select pg_temp.ok((select count(*) from public.audit_log where action = 'mover_cuenta') = 8, 'cada movimiento quedó registrado');
 
+-- 11. Pedidos capturados por el personal: mesa sin tablet, y por teléfono o mensaje
+set role authenticated;
+select pg_temp.as_dev('0c');
+select (public.get_state()#>>'{sales,0,total}')::numeric as v0 \gset
+select pg_temp.as_dev('0b');
+select pg_temp.ok((public.place_order(gen_random_uuid(), '[{"pid":"h1","qty":1,"opts":["Tocino extra"]}]', 0::smallint, 3::smallint)->>'ok')::boolean, 'mesero captura el pedido de una mesa');
+select (select visit_id::text from public.tables where branch_id=0 and table_no=3) as v_m3 \gset
+select pg_temp.ok((select source from public.orders where visit_id = :'v_m3') = 'personal', 'queda marcado como capturado por el personal');
+select pg_temp.fails(format('select public.charge_visit(%L,%L,0::smallint)', :'v_m3', 'Efectivo'), 'mesero no cobra desde el panel');
+select pg_temp.as_dev('0c');
+select pg_temp.fails(format('select public.charge_visit(%L,%L,0::smallint)', :'v_m3', 'Bitcoin'), 'forma de pago inválida');
+select pg_temp.ok((public.charge_visit(:'v_m3','Transferencia',15::smallint)->>'total')::numeric = round(174*1.15,2), 'cajero cobra la mesa con forma de pago y propina');
+select pg_temp.ok((select method||amount from public.payments where visit_id = :'v_m3') = 'Transferencia'||round(174*1.15,2), 'el pago guarda método y total');
+select pg_temp.fails(format('select public.charge_visit(%L,%L)', :'v_m3', 'Efectivo'), 'no se cobra dos veces');
+select public.release_table(0::smallint,3::smallint);
+
+select pg_temp.as_dev('0b');
+select pg_temp.fails($q$select public.place_ext(gen_random_uuid(),0::smallint,'[{"pid":"b1","qty":1}]','{"channel":"telefono","delivery":"recoger","name":"  "}')$q$, 'pide el nombre del cliente');
+select pg_temp.fails($q$select public.place_ext(gen_random_uuid(),0::smallint,'[{"pid":"b1","qty":1}]','{"channel":"mensaje","delivery":"domicilio","name":"Ana"}')$q$, 'a domicilio pide la dirección');
+select pg_temp.fails($q$select public.place_ext(gen_random_uuid(),0::smallint,'[]','{"channel":"mensaje","delivery":"recoger","name":"Ana"}')$q$, 'no acepta pedidos vacíos');
+select pg_temp.fails($q$select public.place_ext(gen_random_uuid(),1::smallint,'[{"pid":"b1","qty":1}]','{"channel":"mensaje","delivery":"recoger","name":"Ana"}')$q$, 'mesero no captura en otra sucursal');
+select public.place_ext('aaaaaaaa-0000-0000-0000-000000000001',0::smallint,'[{"pid":"b1","qty":2,"price":1}]','{"channel":"telefono","delivery":"recoger","name":"Ana","phone":"899 000 0000"}') as e1 \gset
+select pg_temp.ok((:'e1'::jsonb->>'folio')::int = 1, 'pedido por teléfono con folio 1 (los rechazados no gastan folio)');
+select :'e1'::jsonb->>'visit' as v_e1 \gset
+select pg_temp.ok((public.place_ext('aaaaaaaa-0000-0000-0000-000000000001',0::smallint,'[{"pid":"b1","qty":2}]','{"channel":"telefono","delivery":"recoger","name":"Ana"}')->>'duplicado')::boolean, 'reenviar no duplica');
+select public.place_ext(gen_random_uuid(),0::smallint,'[{"pid":"d1","qty":1}]','{"channel":"mensaje","delivery":"domicilio","name":"Luis","address":"Calle 1"}') as e2 \gset
+select :'e2'::jsonb->>'visit' as v_e2 \gset
+select pg_temp.ok((:'e2'::jsonb->>'folio')::int = 2, 'el segundo lleva folio 2');
+select public.place_ext(gen_random_uuid(),0::smallint,'[{"pid":"d1","qty":1}]',null,:'v_e1');
+select pg_temp.ok(jsonb_array_length(public.get_state()->'ext') = 2 and jsonb_array_length(public.get_state()#>'{ext,0,orders}') = 2, 'el personal ve los dos, y el primero con sus productos agregados');
+select public.update_ext(:'v_e1','{"channel":"telefono","delivery":"recoger","name":"Ana María"}');
+select pg_temp.ok(public.get_state()#>>'{ext,0,name}' = 'Ana María', 'se corrigen los datos del cliente');
+select pg_temp.fails(format('select public.cancel_ext(%L)', :'v_e2'), 'mesero no cancela');
+select pg_temp.as_dev('0f');
+select pg_temp.ok(public.get_state()->'ext' = '[]'::jsonb and (select count(*) from public.ext_orders) = 0, 'otra sucursal no ve los datos del cliente');
+select pg_temp.fails(format('select public.place_ext(gen_random_uuid(),1::smallint,%L,null,%L)', '[{"pid":"d1","qty":1}]', :'v_e1'), 'otra sucursal no agrega productos');
+select pg_temp.as_dev('10');
+select pg_temp.ok(public.get_state()->>'ext' is null and (select count(*) from public.ext_orders) = 0 and not exists (select 1 from public.visits where table_no = 0), 'la tablet de mesa no ve los pedidos por teléfono');
+select pg_temp.fails($q$select public.place_ext(gen_random_uuid(),0::smallint,'[{"pid":"b1","qty":1}]','{"channel":"mensaje","delivery":"recoger","name":"X"}')$q$, 'la tablet de mesa no los captura');
+select pg_temp.as_dev('0c');
+select pg_temp.ok((public.cancel_ext(:'v_e2')->>'ok')::boolean, 'cajero cancela un pedido sin pagar');
+select pg_temp.fails(format('select public.place_ext(gen_random_uuid(),0::smallint,%L,null,%L)', '[{"pid":"d1","qty":1}]', :'v_e2'), 'a un cancelado no se le agrega nada');
+select pg_temp.ok((public.charge_visit(:'v_e1','Efectivo')->>'total')::numeric = 2*159+39, 'cobro con precios del servidor y sin propina por defecto');
+select pg_temp.ok((select closed_at from public.visits where id = :'v_e1') is null, 'pagado pero sin entregar: sigue activo');
+select pg_temp.fails(format('select public.cancel_ext(%L)', :'v_e1'), 'no se cancela uno ya pagado');
+select pg_temp.as_dev('0b');
+select public.set_order_status(id,'entregado') from public.orders where visit_id = :'v_e1';
+select pg_temp.ok((select closed_at from public.visits where id = :'v_e1') is not null, 'pagado y entregado: se cierra solo');
+select pg_temp.fails(format('select public.set_order_status(%L,%L)', 'aaaaaaaa-0000-0000-0000-000000000001', 'nuevo'), 'uno terminado ya no cambia de estado');
+select pg_temp.as_dev('0c');
+select pg_temp.ok((public.get_state()#>>'{sales,0,total}')::numeric = :v0 + 174 + 2*159+39, 'las ventas del día suman mesa capturada y teléfono; el cancelado no');
+select pg_temp.ok((public.get_state()#>>'{sales,0,ext_total}')::numeric = 2*159+39 and (public.get_state()#>>'{sales,0,ext_tickets}')::int = 1, 'ventas por teléfono separadas');
+select pg_temp.as_dev('11');
+select pg_temp.ok(not exists (select 1 from jsonb_array_elements(public.visits_today(0::smallint)) e where (e->>'table')::int = 0), 'correcciones de mesa no incluye pedidos por teléfono');
+select pg_temp.fails(format('select public.correct_visit(%L,0::smallint,4::smallint)', :'v_e1'), 'un pedido por teléfono no se pasa a una mesa');
+select pg_temp.as_dev('0d');
+select pg_temp.ok(jsonb_array_length(public.get_state()->'ext') = 2, 'el dueño los ve');
+
 reset role;
 do $$ begin raise notice 'TODAS LAS PRUEBAS PASARON'; end $$;
