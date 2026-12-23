@@ -103,16 +103,16 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - [x] **Cambio de lugar de clientes y logo:** la tablet de la mesa destino avisa "Aquí está tu cuenta" con botón para verla; el logo ya no abre el menú de imagen (descargar / abrir en pestaña) al mantenerlo presionado en iPhone ni Android.
 - [x] **Pasar la cuenta desde la tablet:** el menú del gerente de la tablet tiene "📤 Pasar la cuenta a otra mesa" (clientes que se cambian de mesa; la tablet se queda) además de "🔁 Cambiar esta tablet de mesa o sucursal" (la tablet se mueve con su cuenta). Aplicado en Supabase (`supabase/migrations/004_pasar_cuenta.sql`), probado e integrado a `main`.
 - [x] **Mesa abierta sin pedidos:** al tocar la bienvenida la tablet abre la mesa; si no tiene pedidos, llamados ni pagos, cuenta como libre al pasar o mover una cuenta (la apertura vacía se cancela y queda en `audit_log` como `cancelar_mesa_vacia`). Aplicado en Supabase (`supabase/migrations/005_mesa_vacia.sql`), probado e integrado a `main`.
-- [ ] **Pedidos capturados por el personal** (rama `feature/pedidos-personal`, integrado a `main`): tomar pedido en mesa ya funciona. La pestaña Teléfono y el cobro con forma de pago aparecen solos al aplicar `supabase/migrations/006_pedidos_personal.sql` en Supabase (la app lo detecta con `get_state().ext`). **Falta:** aplicarla y repetir `tools/test_e2e.js`, que entonces también prueba teléfono.
+- [x] **Pedidos capturados por el personal:** tomar pedido en mesa, pestaña 📞 Teléfono (llamadas y mensajes) y cobro desde el panel con forma de pago y propina. Aplicado en Supabase (`supabase/migrations/006_pedidos_personal.sql`), probado e integrado a `main`.
 - [ ] **Avance 5:** prueba en dispositivos reales (un iPhone y dos Android: tablet de mesa, panel y dueño).
 - Proyecto Supabase `La Barbacheria` (us-east-1): esquema, menú, PIN de las 3 sucursales y acceso anónimo listos. La URL y la clave *publishable* están en `index.html` (son públicas).
-- Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (43 verificaciones, 47 con la actualización 006, con cuatro dispositivos simulados: vinculación, una tablet por mesa, menú secreto, cambio de mesa con su cuenta, mover mesa por cajero con aviso en la tablet de origen y en la de destino, pasar la cuenta desde el menú del gerente, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
+- Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (47 verificaciones con cuatro dispositivos simulados: vinculación, una tablet por mesa, menú secreto, cambio de mesa con su cuenta, mover mesa por cajero con aviso en la tablet de origen y en la de destino, pasar la cuenta desde el menú del gerente, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
 - Pendiente: probar la vista del dueño con su PIN real; revocar el token de la API de Supabase.
 
 ## Pendiente, en orden
 1. **Servidor en tiempo real**: base de datos, sincronización entre tablets, panel y dueño, y acceso por PIN y rol. *Opus, esfuerzo medio. Prerrequisito de todo lo siguiente. En curso (ver avances arriba).*
 2. **Funcionamiento sin internet**: PWA con service worker y cola local de pedidos que se sincroniza al volver la conexión. *Opus, esfuerzo medio. Requiere el punto 1.* **Decisión tomada:** en cada sucursal, router con respaldo automático 4G/5G (unos 1,000 a 1,500 MXN más plan de datos), porque mantiene a tablets, panel y dueño conectados en tiempo real desde cualquier lugar. Revisar antes la señal celular de cada local. Una mini PC local queda como opción futura solo si se necesita operar sin internet ni red celular.
-3. ~~**Admin con pedidos de mesa**~~: hecho (ver avances). Falta solo aplicar la actualización 006 en Supabase.
+3. ~~**Admin con pedidos de mesa**~~: hecho (ver avances).
 4. **Registro de cambios y permisos por empleado**: quién modificó o canceló cada pedido, y qué puede hacer cada rol (mesero, cajero, gerente). *Sonnet, esfuerzo medio.*
 5. **Corte de caja**: apertura y cierre de turno, efectivo contra tarjeta, faltantes y sobrantes. *Sonnet, esfuerzo medio.*
 6. **Tickets**: ticket de cuenta con código QR de autofactura, y comanda para cocina. Impresión desde el navegador en 58 u 80 mm. *Sonnet, esfuerzo medio.*
@@ -120,7 +120,7 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 8. **Descuentos y cortesías** con autorización de gerente. *Sonnet, esfuerzo bajo a medio.*
 9. **Cambiar, unir y dividir mesas** desde el panel. *Sonnet, esfuerzo medio.*
 10. **Reportes** por producto, hora y sucursal, y vista del dueño en tiempo real desde su celular. *Sonnet, esfuerzo medio. Depende del punto 1.*
-11. **Pedidos para llevar**: los de teléfono y mensaje ya están. *Por decidir: costo de envío a domicilio.*
+11. **Pedidos para llevar**: los de teléfono y mensaje ya están. *Por decidir por la persona usuaria: costo de envío a domicilio; por ahora no se cobra.*
 12. **Menú real**: nombres, descripciones, precios, salsas y fotos propias. *Haiku, esfuerzo bajo. Puede hacerse en cualquier momento.*
 
 ## Datos que faltan del restaurante
