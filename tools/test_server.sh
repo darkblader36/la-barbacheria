@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prueba supabase/schema.sql en un Postgres local desechable (no toca Supabase).
 # Requiere PostgreSQL 15+ instalado (apt-get install postgresql).
+# LB_UI=1 prueba en cambio las pantallas (Playwright) contra ese Postgres, sin Supabase.
 # LB_BASE=<commit> prueba en cambio el schema.sql de ese commit más supabase/migrations/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,4 +24,7 @@ else
   "${PSQL[@]}" -f "$ROOT/supabase/schema.sql"   # dos veces: debe poder re-ejecutarse
 fi
 "${PSQL[@]}" -f "$ROOT/supabase/seed_menu.sql"
+if [ -n "${LB_UI:-}" ]; then                    # modo pantallas: la app real contra este Postgres
+  LB_PG_DIR="$DIR" LB_PG_PORT=$PORT node "$ROOT/tools/test_ui_local.js"; exit
+fi
 PGOPTIONS= "${PSQL[@]}" -f "$ROOT/supabase/tests/test_flow.sql" 2>&1 >/dev/null | sed 's/^psql:[^ ]* NOTICE:  /  /'

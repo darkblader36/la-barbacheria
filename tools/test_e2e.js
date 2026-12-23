@@ -72,6 +72,21 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
   await wait(A,()=>T().status==='libre'&&T().orders.length===0);ok(true,'código correcto libera la mesa');
   await wait(C,()=>S.branches[9][1].status==='libre');ok(true,'el panel ve la mesa libre');
   ok(await A.evaluate(()=>getComputedStyle(document.querySelector('#mLogo img')).pointerEvents==='none'&&getComputedStyle(document.querySelector('#mLogo img')).webkitTouchCallout!=='default'),'el logo no abre el menú de la imagen al mantenerlo presionado');
+  // el mesero captura el pedido de una mesa sin tablet
+  await B.evaluate(()=>{capTable(2);capTap('d1');capTap('d1');return capSend()});
+  await wait(C,()=>S.branches[9][2].orders.length===1&&S.branches[9][2].orders[0].src==='personal');ok(true,'el mesero captura un pedido en la mesa 2 y el cajero lo ve en vivo');
+  // pedido por teléfono (requiere la actualización 006)
+  if(await C.evaluate(()=>S.extOn)){
+    ok(await C.evaluate(()=>act('charge_visit',{p_visit_id:S.branches[9][2].visitId,p_method:'Transferencia',p_tip_pct:0}).then(r=>+r.total))===78,'el cajero cobra la mesa 2 desde el panel');
+    await B.evaluate(()=>{capNew({kind:'ext',info:{channel:'telefono',delivery:'recoger',name:'Prueba',phone:'',address:'',note:''}});capTap('d1');return capSend()});
+    await wait(C,()=>extActive().some(x=>x.name==='Prueba'));ok(true,'pedido por teléfono: el cajero lo ve en vivo');
+    ok(await A.evaluate(()=>rpc('get_state').then(s=>s.ext))===null,'la tablet no recibe los datos de pedidos por teléfono');
+    const pv=await C.evaluate(()=>extActive().find(x=>x.name==='Prueba').visitId);
+    await C.evaluate(v=>act('charge_visit',{p_visit_id:v,p_method:'Efectivo',p_tip_pct:0}),pv);
+    await B.evaluate(v=>srvRefresh().then(()=>{const o=extArr().find(x=>x.visitId===v).orders[0];return act('set_order_status',{p_order_id:o.id,p_status:'entregado'})}),pv);
+    await wait(C,v=>extArr().find(x=>x.visitId===v).closedAt,pv);ok(true,'pagado y entregado: se cierra solo');
+  }else console.log('--  el servidor aún no tiene la actualización 006: se omite teléfono');
+  await C.evaluate(()=>rpc('release_table',{p_branch:9,p_table:2}));await wait(C,()=>S.branches[9][2].status==='libre');
   // una sola tablet por mesa
   const D=await device(b,'tablet2');await D.click('text=Tablet de mesa');await D.evaluate(()=>suBranch(9));
   await wait(D,()=>(document.querySelector('.tbtn[data-n="1"] small')||{}).textContent==='Ya vinculada');ok(true,'otra tablet ve la mesa 1 como "Ya vinculada"');
