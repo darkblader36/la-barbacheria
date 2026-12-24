@@ -109,9 +109,9 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - [x] **Pedidos capturados por el personal:** tomar pedido en mesa, pestaña 📞 Teléfono (llamadas y mensajes) y cobro desde el panel con forma de pago y propina. Aplicado en Supabase (`supabase/migrations/006_pedidos_personal.sql`), probado e integrado a `main`.
 - [x] **Cancelar por teléfono con motivo, PIN y merma:** aplicado en Supabase (`supabase/migrations/007_cancelar_con_pin.sql`), probado e integrado a `main`. `get_state().ver` indica la última actualización aplicada (007 = 7).
 - [x] **Avance 5:** la persona usuaria probó con varios dispositivos reales y reportó que todo funciona.
-- [ ] **Corte de caja** (integrado a `main`): la app lo activa sola con `get_state().ver >= 8`. **Falta:** aplicar `supabase/migrations/008_corte_caja.sql` en Supabase y repetir `tools/test_e2e.js` (serán 53 verificaciones).
+- [x] **Corte de caja:** aplicado en Supabase (`supabase/migrations/008_corte_caja.sql`), probado e integrado a `main` (`get_state().ver` = 8). Confirmado: cada sucursal tiene una sola caja.
 - Proyecto Supabase `La Barbacheria` (us-east-1): esquema, menú, PIN de las 3 sucursales y acceso anónimo listos. La URL y la clave *publishable* están en `index.html` (son públicas).
-- Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (49 verificaciones con cuatro dispositivos simulados: vinculación, una tablet por mesa, menú secreto, cambio de mesa con su cuenta, mover mesa por cajero con aviso en la tablet de origen y en la de destino, pasar la cuenta desde el menú del gerente, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
+- Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (53 verificaciones con cuatro dispositivos simulados: vinculación, una tablet por mesa, menú secreto, cambio de mesa con su cuenta, mover mesa por cajero con aviso en la tablet de origen y en la de destino, pasar la cuenta desde el menú del gerente, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
 - Pendiente: probar la vista del dueño con su PIN real; revocar el token de la API de Supabase.
 
 ## Pendiente, en orden
@@ -119,7 +119,7 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 2. **Funcionamiento sin internet**: PWA con service worker y cola local de pedidos que se sincroniza al volver la conexión. *Opus, esfuerzo medio. Requiere el punto 1.* **Decisión tomada:** en cada sucursal, router con respaldo automático 4G/5G (unos 1,000 a 1,500 MXN más plan de datos), porque mantiene a tablets, panel y dueño conectados en tiempo real desde cualquier lugar. Revisar antes la señal celular de cada local. Una mini PC local queda como opción futura solo si se necesita operar sin internet ni red celular.
 3. ~~**Admin con pedidos de mesa**~~: hecho (ver avances).
 4. **Registro de cambios y permisos por empleado**: quién modificó o canceló cada pedido, y qué puede hacer cada rol (mesero, cajero, gerente). *Sonnet, esfuerzo medio.*
-5. ~~**Corte de caja**~~: hecho (ver avances). Falta aplicar la actualización 008 en Supabase.
+5. ~~**Corte de caja**~~: hecho (ver avances).
 6. **Tickets**: ticket de cuenta con código QR de autofactura, y comanda para cocina. Impresión desde el navegador en 58 u 80 mm. *Sonnet, esfuerzo medio.*
 7. **Autofactura**: el cliente escanea el QR, captura sus datos fiscales y el sistema timbra la factura mediante un PAC. *Opus, esfuerzo medio. Revisada por contador.*
 8. **Descuentos y cortesías** con autorización de gerente. *Sonnet, esfuerzo bajo a medio.*
