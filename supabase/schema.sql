@@ -140,6 +140,35 @@ create table if not exists public.payments (
   created_by uuid
 );
 
+-- Caja: un turno abierto a la vez por sucursal. Cada cobro queda ligado al turno abierto en ese momento.
+create table if not exists public.cash_sessions (
+  id         uuid primary key default gen_random_uuid(),
+  branch_id  smallint not null references public.branches(id),
+  opened_at  timestamptz not null default now(),
+  opened_by  uuid,
+  opening    numeric(10,2) not null check (opening >= 0),   -- fondo inicial
+  closed_at  timestamptz,
+  closed_by  uuid,
+  counted    numeric(10,2) check (counted >= 0),            -- efectivo contado al cerrar
+  summary    jsonb,                                         -- totales al cerrar (private.cash_sum)
+  note       text not null default '',
+  fixed      boolean not null default false                 -- el gerente corrigió el conteo
+);
+create unique index if not exists cash_one_open on public.cash_sessions (branch_id) where closed_at is null;
+create index if not exists cash_branch_at on public.cash_sessions (branch_id, opened_at desc);
+create table if not exists public.cash_moves (
+  id         uuid primary key,                              -- lo genera el dispositivo: reenviar no duplica
+  cash_id    uuid not null references public.cash_sessions(id),
+  kind       text not null check (kind in ('entrada','salida')),
+  amount     numeric(10,2) not null check (amount > 0),
+  concept    text not null,
+  created_at timestamptz not null default now(),
+  created_by uuid
+);
+create index if not exists cash_moves_cash on public.cash_moves (cash_id);
+alter table public.payments add column if not exists cash_id uuid references public.cash_sessions(id);
+create index if not exists payments_cash on public.payments (cash_id);
+
 -- Pedidos por teléfono o mensaje: los captura el personal. Cada uno es una visita con mesa 0,
 -- así sus ventas entran solas en los totales del día. Aquí van los datos del cliente (solo personal).
 create table if not exists public.ext_orders (
@@ -730,6 +759,19 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
+-- Revisa el desglose de un cobro: [{method, amount}] en efectivo, tarjeta y transferencia, que sume el total.
+create or replace function private.check_split(p jsonb, p_total numeric) returns void
+language plpgsql immutable set search_path = '' as $$
+begin
+  if jsonb_typeof(p) <> 'array' or jsonb_array_length(p) not between 1 and 20
+     or exists (select 1 from jsonb_array_elements(p) e where e->>'method' is null
+                or e->>'method' not in ('Efectivo','Tarjeta','Transferencia')
+                or jsonb_typeof(e->'amount') is distinct from 'number' or (e->>'amount')::numeric <= 0
+                or (e->>'amount')::numeric <> round((e->>'amount')::numeric, 2))
+     or (select sum((e->>'amount')::numeric) from jsonb_array_elements(p) e) <> p_total then
+    raise exception 'desglose_invalido'; end if;
+end $$;
+
 -- Cajero+: confirma el pago completo. Totales del servidor; genera código de cierre.
 -- p_payments opcional: [{method, amount}] para mixto o dividido.
 create or replace function public.confirm_paid(p_branch smallint, p_table smallint, p_payments jsonb default null)
@@ -748,10 +790,11 @@ begin
    where id = tb.visit_id returning method into m;
   insert into public.visit_secrets (visit_id, branch_id, close_code) values (tb.visit_id, p_branch, code)
   on conflict (visit_id) do update set close_code = excluded.close_code;
-  if p_payments is not null and jsonb_typeof(p_payments) = 'array' and jsonb_array_length(p_payments) > 0 then
+  if p_payments is not null then
+    perform private.check_split(p_payments, tot.total);
     for p in select * from jsonb_array_elements(p_payments) loop
       insert into public.payments (visit_id, branch_id, method, amount, created_by)
-      values (tb.visit_id, p_branch, left(p->>'method', 30), (p->>'amount')::numeric, auth.uid());
+      values (tb.visit_id, p_branch, p->>'method', (p->>'amount')::numeric, auth.uid());
     end loop;
   else
     insert into public.payments (visit_id, branch_id, method, amount, created_by)
@@ -882,7 +925,10 @@ end $$;
 
 -- Cajero+: cobra desde el panel eligiendo forma de pago y propina, sin pasar por la tablet.
 -- Sirve para mesas y para pedidos por teléfono. Si el cliente ya fijó su propina, se respeta.
-create or replace function public.charge_visit(p_visit_id uuid, p_method text, p_tip_pct smallint default null) returns jsonb
+-- p_split: cuánto se pagó con cada forma (mixto o cuenta dividida), para que cuadre la caja.
+drop function if exists public.charge_visit(uuid,text,smallint);
+create or replace function public.charge_visit(p_visit_id uuid, p_method text, p_tip_pct smallint default null,
+                                               p_split jsonb default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare x public.visits; tot record;
 begin
@@ -897,18 +943,130 @@ begin
   if p_tip_pct is not null and p_tip_pct not between 0 and 100 then raise exception 'propina_invalida'; end if;
   update public.visits set method = p_method,
     tip_pct = case when tip_locked then tip_pct else coalesce(p_tip_pct, tip_pct) end where id = x.id;
-  if x.table_no > 0 then return public.confirm_paid(x.branch_id, x.table_no); end if;
+  if x.table_no > 0 then return public.confirm_paid(x.branch_id, x.table_no, p_split); end if;
 
   if not exists (select 1 from public.orders where visit_id = x.id and status <> 'cancelado') then
     raise exception 'sin_pedidos'; end if;
   select * into tot from private.visit_totals(x.id);
   update public.visits set tip_locked = true, paid_at = now(), subtotal = tot.subtotal, tip = tot.tip, total = tot.total where id = x.id;
+  if p_split is not null then perform private.check_split(p_split, tot.total); end if;
   insert into public.payments (visit_id, branch_id, method, amount, created_by)
-  values (x.id, x.branch_id, p_method, tot.total, auth.uid());
+  select x.id, x.branch_id, e->>'method', (e->>'amount')::numeric, auth.uid()
+    from jsonb_array_elements(coalesce(p_split, jsonb_build_array(jsonb_build_object('method', p_method, 'amount', tot.total)))) e;
   perform private.close_ext_if_done(x.id);
   perform private.audit('confirmar_pago', 'visit', x.id::text, x.branch_id,
                         jsonb_build_object('mesa', 0, 'total', tot.total, 'propina', tot.tip, 'metodo', p_method));
   return jsonb_build_object('ok', true, 'total', tot.total);
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Corte de caja
+-- ---------------------------------------------------------------------
+-- Cada cobro se liga al turno abierto de su sucursal. Si no hay turno queda sin ligar y se avisa en el panel.
+create or replace function private.payment_cash() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  select id into new.cash_id from public.cash_sessions
+   where branch_id = new.branch_id and closed_at is null for share;           -- espera si se está cerrando
+  return new;
+end $$;
+drop trigger if exists payment_cash on public.payments;
+create trigger payment_cash before insert on public.payments for each row execute function private.payment_cash();
+
+-- Totales de un turno. "otro": cobros mixtos sin desglose. Lo esperado es solo efectivo (propinas incluidas).
+create or replace function private.cash_sum(c uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  with p as (select coalesce(sum(amount) filter (where method = 'Efectivo'), 0) as ef,
+                    coalesce(sum(amount) filter (where method = 'Tarjeta'), 0) as ta,
+                    coalesce(sum(amount) filter (where method = 'Transferencia'), 0) as tr,
+                    coalesce(sum(amount) filter (where method not in ('Efectivo','Tarjeta','Transferencia')), 0) as ot
+               from public.payments where cash_id = c),
+       v as (select count(*) as n, coalesce(sum(tip), 0) as tips from public.visits
+              where id in (select visit_id from public.payments where cash_id = c)),
+       m as (select coalesce(sum(amount) filter (where kind = 'entrada'), 0) as ent,
+                    coalesce(sum(amount) filter (where kind = 'salida'), 0) as sal from public.cash_moves where cash_id = c)
+  select jsonb_build_object('efectivo', p.ef, 'tarjeta', p.ta, 'transferencia', p.tr, 'otro', p.ot, 'tickets', v.n,
+    'tips', v.tips, 'entradas', m.ent, 'salidas', m.sal, 'expected', s.opening + p.ef + m.ent - m.sal)
+  from p, v, m, public.cash_sessions s where s.id = c
+$$;
+
+-- Cajero+: abre el turno con el fondo inicial.
+create or replace function public.open_cash(p_branch smallint, p_opening numeric) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare c uuid;
+begin
+  perform private.require_staff(p_branch, 'cajero');
+  if p_opening is null or p_opening not between 0 and 1000000 then raise exception 'monto_invalido'; end if;
+  insert into public.cash_sessions (branch_id, opening, opened_by) values (p_branch, p_opening, auth.uid())
+  on conflict do nothing returning id into c;
+  if c is null then raise exception 'caja_ya_abierta'; end if;
+  perform private.audit('abrir_caja', 'cash', c::text, p_branch, jsonb_build_object('fondo', p_opening));
+  return jsonb_build_object('ok', true, 'id', c);
+end $$;
+
+-- Cajero+: entrada o salida de efectivo que no es una venta. La salida pide PIN de gerente (o dueño).
+create or replace function public.move_cash(p_id uuid, p_cash uuid, p_kind text, p_amount numeric, p_concept text,
+                                            p_pin text default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare c public.cash_sessions; scope text; ok boolean; k text := left(btrim(coalesce(p_concept, '')), 120);
+begin
+  select * into c from public.cash_sessions where id = p_cash for update;
+  if not found then raise exception 'caja_cerrada'; end if;
+  perform private.require_staff(c.branch_id, 'cajero');
+  if exists (select 1 from public.cash_moves where id = p_id and cash_id = c.id) then
+    return jsonb_build_object('ok', true, 'duplicado', true); end if;
+  if c.closed_at is not null then raise exception 'caja_cerrada'; end if;
+  if p_kind is null or p_kind not in ('entrada','salida') or p_amount is null or p_amount <= 0 or p_amount > 1000000 then
+    raise exception 'monto_invalido'; end if;
+  if k = '' then raise exception 'falta_concepto'; end if;
+  if p_kind = 'salida' then
+    scope := 'gerente:' || c.branch_id;
+    if private.too_many_attempts(scope) then return jsonb_build_object('ok', false, 'error', 'bloqueado'); end if;
+    ok := private.check_pin(c.branch_id, 'gerente', coalesce(p_pin, '')) or private.check_pin(null, 'dueno', coalesce(p_pin, ''));
+    insert into public.pin_attempts (uid, scope, ok) values (auth.uid(), scope, ok);
+    if not ok then return jsonb_build_object('ok', false, 'error', 'pin'); end if;
+  end if;
+  insert into public.cash_moves (id, cash_id, kind, amount, concept, created_by)
+  values (p_id, c.id, p_kind, p_amount, k, auth.uid());
+  perform private.audit('mover_efectivo', 'cash', c.id::text, c.branch_id,
+                        jsonb_build_object('tipo', p_kind, 'monto', p_amount, 'concepto', k));
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Cajero+: cierra el turno con el efectivo contado. Hasta aquí se revela lo esperado (conteo a ciegas).
+create or replace function public.close_cash(p_cash uuid, p_counted numeric, p_note text default '') returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare c public.cash_sessions; t jsonb;
+begin
+  select * into c from public.cash_sessions where id = p_cash for update;
+  if not found then raise exception 'caja_cerrada'; end if;
+  perform private.require_staff(c.branch_id, 'cajero');
+  if c.closed_at is not null then raise exception 'caja_cerrada'; end if;
+  if p_counted is null or p_counted not between 0 and 10000000 then raise exception 'monto_invalido'; end if;
+  t := private.cash_sum(c.id);
+  update public.cash_sessions set closed_at = now(), closed_by = auth.uid(), counted = p_counted, summary = t,
+    note = left(btrim(coalesce(p_note, '')), 300) where id = c.id;
+  perform private.audit('cerrar_caja', 'cash', c.id::text, c.branch_id,
+    t || jsonb_build_object('contado', p_counted, 'diferencia', p_counted - (t->>'expected')::numeric));
+  return jsonb_build_object('ok', true, 'id', c.id);
+end $$;
+
+-- Después del corte: explicar la diferencia (cajero+) o corregir el conteo (gerente+). Todo queda en el registro.
+create or replace function public.fix_cash(p_cash uuid, p_note text, p_counted numeric default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare c public.cash_sessions; k text := left(btrim(coalesce(p_note, '')), 300);
+begin
+  select * into c from public.cash_sessions where id = p_cash for update;
+  if not found then raise exception 'caja_cerrada'; end if;
+  perform private.require_staff(c.branch_id, case when p_counted is null then 'cajero' else 'gerente' end);
+  if c.closed_at is null then raise exception 'estado_invalido'; end if;
+  if k = '' then raise exception 'falta_concepto'; end if;
+  if p_counted is not null and p_counted not between 0 and 10000000 then raise exception 'monto_invalido'; end if;
+  update public.cash_sessions set note = k, counted = coalesce(p_counted, counted),
+    fixed = fixed or (p_counted is not null and p_counted <> counted) where id = c.id;
+  perform private.audit('corregir_corte', 'cash', c.id::text, c.branch_id,
+    jsonb_build_object('nota_antes', c.note, 'nota', k, 'contado_antes', c.counted, 'contado', coalesce(p_counted, c.counted)));
+  return jsonb_build_object('ok', true);
 end $$;
 
 -- Liberar sin código. Si estaba pagada: cualquier personal. Si no: cajero+ (se cancela la visita).
@@ -990,7 +1148,7 @@ begin
   staff := s.role <> 'mesa';
   select jsonb_build_object(
     'now', now(),
-    'ver', 7,                                               -- última actualización aplicada (la app la consulta)
+    'ver', 8,                                               -- última actualización aplicada (la app la consulta)
     'session', jsonb_build_object('role', s.role, 'branch', s.branch_id, 'table', s.table_no, 'expires_at', s.expires_at),
     'tables', coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -1012,6 +1170,26 @@ begin
       ) order by t.branch_id, t.table_no)
       from public.tables t left join public.visits v on v.id = t.visit_id
       where private.can_see(t.branch_id, t.table_no)), '[]'::jsonb),
+    -- caja (cajero+): turno abierto y últimos cortes. Lo esperado del turno abierto solo lo ve gerente+.
+    'cash', case when private.rank(s.role) >= 2 then (
+      select jsonb_agg(jsonb_build_object('branch', b.id,
+        'open', (select jsonb_build_object('id', c.id, 'opened_at', c.opened_at, 'opening', c.opening,
+            'summary', case when private.rank(s.role) >= 3 then private.cash_sum(c.id) end,
+            'moves', coalesce((select jsonb_agg(jsonb_build_object('kind', m.kind, 'amount', m.amount, 'concept', m.concept,
+                       'time', m.created_at) order by m.created_at) from public.cash_moves m where m.cash_id = c.id), '[]'::jsonb))
+          from public.cash_sessions c where c.branch_id = b.id and c.closed_at is null),
+        -- cobrado hoy con la caja cerrada (desde que la sucursal empezó a usar la caja)
+        'loose', coalesce((select sum(p.amount) from public.payments p where p.branch_id = b.id and p.cash_id is null
+            and (p.created_at at time zone private.tz())::date = (now() at time zone private.tz())::date
+            and p.created_at > (select min(c.opened_at) from public.cash_sessions c where c.branch_id = b.id)), 0),
+        'closed', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'opened_at', c.opened_at, 'closed_at', c.closed_at,
+              'opening', c.opening, 'counted', c.counted, 'summary', c.summary, 'note', c.note, 'fixed', c.fixed,
+              'moves', coalesce((select jsonb_agg(jsonb_build_object('kind', m.kind, 'amount', m.amount, 'concept', m.concept,
+                         'time', m.created_at) order by m.created_at) from public.cash_moves m where m.cash_id = c.id), '[]'::jsonb))
+              order by c.closed_at desc)
+          from (select * from public.cash_sessions k where k.branch_id = b.id and k.closed_at is not null
+                order by k.closed_at desc limit 10) c), '[]'::jsonb)))
+      from public.branches b where s.role = 'dueno' or b.id = s.branch_id) end,
     -- pedidos por teléfono o mensaje: los activos y los terminados hoy (solo personal)
     'ext', case when staff then coalesce((
       select jsonb_agg(jsonb_build_object(
@@ -1062,7 +1240,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['branches','menu_items','menu_extras','sold_out','visits','tables','visit_secrets',
-                           'orders','order_items','calls','payments','ext_orders','role_pins','sessions','pin_attempts','audit_log']
+                           'orders','order_items','calls','payments','ext_orders','cash_sessions','cash_moves','role_pins','sessions','pin_attempts','audit_log']
   loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke insert, update, delete, truncate on public.%I from anon, authenticated', t);
@@ -1075,7 +1253,7 @@ grant usage on schema public to authenticated;
 grant select on public.branches, public.menu_items, public.menu_extras, public.sold_out, public.visits, public.tables,
   public.visit_secrets, public.orders, public.order_items, public.calls, public.payments, public.ext_orders, public.sessions, public.audit_log
   to authenticated;
-revoke all on public.role_pins, public.pin_attempts from anon, authenticated;
+revoke all on public.role_pins, public.pin_attempts, public.cash_sessions, public.cash_moves from anon, authenticated;
 
 drop policy if exists r on public.branches;      create policy r on public.branches      for select to authenticated using (true);
 drop policy if exists r on public.menu_items;    create policy r on public.menu_items    for select to authenticated using (true);
@@ -1093,7 +1271,7 @@ drop policy if exists r on public.payments;      create policy r on public.payme
 drop policy if exists r on public.ext_orders;    create policy r on public.ext_orders    for select to authenticated using (private.is_staff_of(branch_id));
 drop policy if exists r on public.sessions;      create policy r on public.sessions      for select to authenticated using (uid = auth.uid());
 drop policy if exists r on public.audit_log;     create policy r on public.audit_log     for select to authenticated using (private.is_staff_of(branch_id, 'gerente'));
--- role_pins y pin_attempts: sin políticas = nadie los lee por la API.
+-- role_pins, pin_attempts, cash_sessions y cash_moves (se ven con get_state): sin políticas = nadie los lee por la API.
 
 -- Las funciones internas las usan las políticas: el rol autenticado debe poder ejecutarlas.
 grant usage on schema private to authenticated;
@@ -1110,7 +1288,8 @@ begin
     'set_pin(smallint,text,text)','open_table()','place_order(uuid,jsonb,smallint,smallint)',
     'call_waiter(uuid,text)','set_tip(smallint)','request_bill(text)','back_to_menu()','close_table(text)',
     'set_order_status(uuid,text)','attend_call(uuid)','confirm_paid(smallint,smallint,jsonb)',
-    'place_ext(uuid,smallint,jsonb,jsonb,uuid)','update_ext(uuid,jsonb)','cancel_ext(uuid,text,text,text)','charge_visit(uuid,text,smallint)',
+    'place_ext(uuid,smallint,jsonb,jsonb,uuid)','update_ext(uuid,jsonb)','cancel_ext(uuid,text,text,text)','charge_visit(uuid,text,smallint,jsonb)',
+    'open_cash(smallint,numeric)','move_cash(uuid,uuid,text,numeric,text,text)','close_cash(uuid,numeric,text)','fix_cash(uuid,text,numeric)',
     'release_table(smallint,smallint)','set_sold_out(smallint,text,boolean)','get_state()']
   loop
     execute format('revoke execute on function public.%s from public, anon', f);

@@ -55,7 +55,7 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
   await B.evaluate(()=>closeModal());
   const r=await B.evaluate(()=>rpc('confirm_paid',{p_branch:9,p_table:1}).then(()=>'cobró',e=>e.message));ok(r.includes('sin_permiso'),'el servidor rechaza el cobro del mesero');
   // cobro del cajero
-  await C.evaluate(()=>tableDetail(1));await C.click('text=Confirmar pago completo');
+  await C.evaluate(()=>tableDetail(1));await C.click('text=Confirmar pago completo');if(await C.evaluate(()=>S.ver>=8))await C.click('#chGo');
   await C.waitForSelector('.closecode');const code=(await C.locator('.closecode').innerText()).trim();
   ok(/^\d{4}$/.test(code),'el cajero ve el código de cierre');
   const tot=await C.evaluate(()=>{const s=S.sales[9];return s&&s.total});
@@ -95,6 +95,19 @@ async function pin(p,v){for(const d of v)await p.click(`#pinBox .keypad button[d
       ok(await C.evaluate(([v,p])=>rpc('cancel_ext',{p_visit_id:v,p_reason:'cliente',p_pin:p}).then(r=>+r.lost),[cv,PINS.gerente])===39,'con PIN del gerente se cancela y registra la merma');
     }else console.log('--  el servidor aún no tiene la actualización 007: se omite cancelar con PIN');
   }else console.log('--  el servidor aún no tiene la actualización 006: se omite teléfono');
+  // corte de caja (requiere la actualización 008)
+  if(await C.evaluate(()=>S.ver>=8)){
+    await C.evaluate(async()=>{const o=S.cash[9].open;if(o)await act('close_cash',{p_cash:o.id,p_counted:0})}); // turno que haya dejado una prueba interrumpida
+    await C.evaluate(()=>act('open_cash',{p_branch:9,p_opening:100}));
+    await B.evaluate(()=>{capNew({kind:'ext',info:{channel:'telefono',delivery:'recoger',name:'Corte',phone:'',address:'',note:''}});capTap('d1');return capSend()});
+    await wait(C,()=>extActive().some(x=>x.name==='Corte'));
+    await C.evaluate(()=>act('charge_visit',{p_visit_id:extActive().find(x=>x.name==='Corte').visitId,p_method:'Mixto',p_tip_pct:0,p_split:[{method:'Efectivo',amount:30},{method:'Tarjeta',amount:9}]}));
+    const m=(a)=>C.evaluate(a=>rpc('move_cash',{p_id:uuid(),p_cash:S.cash[9].open.id,p_kind:'salida',p_amount:10,p_concept:'Prueba',...a}),a);
+    ok((await m({})).error==='pin','una salida de efectivo pide PIN del gerente');ok((await m({p_pin:PINS.gerente})).ok,'con PIN se registra la salida');
+    ok(await C.evaluate(()=>S.cash[9].open.sum)===null,'el cajero no ve lo esperado antes de contar');
+    ok(await C.evaluate(async()=>{const id=S.cash[9].open.id;await act('close_cash',{p_cash:id,p_counted:115});const x=S.cash[9].closed.find(c=>c.id===id);return x.sum.expected+'/'+diffOf(x)+'/'+x.sum.tarjeta})==='120/-5/9','el corte cuadra: 100 + 30 - 10 = 120, faltan 5, tarjeta aparte');
+    await B.evaluate(()=>srvRefresh().then(()=>{const x=extActive().find(x=>x.name==='Corte');return act('set_order_status',{p_order_id:x.orders[0].id,p_status:'entregado'})}));
+  }else console.log('--  el servidor aún no tiene la actualización 008: se omite corte de caja');
   await C.evaluate(()=>rpc('release_table',{p_branch:9,p_table:2}));await wait(C,()=>S.branches[9][2].status==='libre');
   // una sola tablet por mesa
   const D=await device(b,'tablet2');await D.click('text=Tablet de mesa');await D.evaluate(()=>suBranch(9));

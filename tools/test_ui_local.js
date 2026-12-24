@@ -37,6 +37,9 @@ const PHONE={width:430,height:800};
 
 // Flujo común: el mismo en demo y en servidor. m = quien captura, c = quien cobra (en demo es el mismo dispositivo).
 async function flow(m,c,tag){
+  // --- abrir caja
+  await tab(c,'Caja');await c.click('#sBody >> text=Abrir caja');await c.click('#cfGo');await c.waitForSelector('.toast:has-text("Escribe el fondo")');
+  await c.fill('#cfA','1,000');await c.click('#cfGo');await wait(c,()=>S.cash[0].open&&S.cash[0].open.opening===1000);ok(true,tag+': se abre la caja con fondo de $1,000');
   // --- mesa sin tablet
   await tab(m,'Mesas');await shot(m,tag+'-1-mesas');await m.click('.tcard:has-text("Mesa 7")');await m.click('#modalRoot .btn:has-text("Tomar pedido")');
   ok(await m.locator('#cpTitle').innerText()==='Pedido de la mesa 7',tag+': se abre la captura de la mesa 7');
@@ -59,7 +62,9 @@ async function flow(m,c,tag){
   await wait(c,()=>S.branches[0][7].orders[0].status==='entregado');
   await tab(c,'Mesas');await c.click('.tcard:has-text("Mesa 7")');await c.click('text=💰 Cobrar');
   ok(await c.locator('#chGo').isDisabled()&&await c.evaluate(()=>CH.tip)===0,tag+': para cobrar hay que elegir forma de pago; propina empieza en 0');
-  await c.click('.choice:has-text("Transferencia")');await c.click('.tips >> text=10%');await shot(c,tag+'-4-cobrar');
+  await c.click('.choice:has-text("Mixto")');await c.click('.tips >> text=10%');
+  await c.fill('[data-pay=Efectivo]','200');ok(await c.locator('#chGo').isDisabled()&&/Falta asignar \$169\.6/.test(await c.locator('#chLeft').innerText()),tag+': mixto pide cuánto con cada forma');
+  await c.click('.split:has-text("Tarjeta") >> text=Resto');await shot(c,tag+'-4-cobrar');
   ok(/\$369\.6/.test(await c.locator('.tot.big').innerText()),tag+': total $336 + 10%');
   await c.click('#chGo');await c.waitForSelector('.closecode');
   await c.click('#modalRoot .btn:has-text("Liberar")');await c.click('text=Sí, continuar');await wait(c,()=>S.branches[0][7].status==='libre');ok(true,tag+': mesa cobrada y liberada desde el panel');
@@ -104,6 +109,15 @@ async function flow(m,c,tag){
   await shot(c,tag+'-9-terminados');
   await wait(c,()=>S.sales[0].tickets===2);
   ok(await c.evaluate(()=>S.sales[0].total===336+69+49&&S.sales[0].extTotal===118&&S.sales[0].extTickets===1),tag+': las ventas del día suman mesa y teléfono, sin el cancelado');
+  // --- corte de caja: fondo 1000 + 200 (mixto) + 118 (teléfono) + 50 entrada - 80 salida = 1288
+  await tab(c,'Caja');
+  if(tag==='servidor')ok(!/debe haber\s*\$/.test(await c.locator('#sBody').innerText())&&/después de contar/.test(await c.locator('#sBody').innerText()),'cajero no ve cuánto debe haber antes de contar');
+  await c.click('text=➕ Entrada');await c.fill('#cfA','50');await c.click('.choice:has-text("Cambio")');ok(await c.inputValue('#cfA')==='50',tag+': elegir concepto no borra la cantidad');await c.click('#cfGo');await wait(c,()=>S.cash[0].open.moves.length===1);
+  await c.click('text=➖ Salida');await c.fill('#cfA','80');await c.click('.choice:has-text("Compra o gasto")');await c.fill('#cfN','hielo');await shot(c,tag+'-12-salida');await c.click('#cfGo');await c.waitForSelector('#pinBox');
+  await pin(tag==='servidor'?'3333':'1234');await wait(c,()=>S.cash[0].open.moves.length===2);ok(true,tag+': la salida pide PIN del gerente');await shot(c,tag+'-13-caja');
+  await c.click('text=Hacer corte y cerrar');await c.click('summary');await c.fill('[data-b="1000"]','1');await c.fill('[data-b="200"]','1');await c.fill('[data-b="20"]','3');ok(await c.inputValue('#cfA')==='1260',tag+': cuenta por billetes');await shot(c,tag+'-14-contar');
+  await c.click('#cfGo');await c.click('text=Sí, continuar');await c.waitForSelector('.cash-res:has-text("Faltan $28")');ok(/debe haber\s*\$1,288/.test(await c.locator('.modal').innerText()),tag+': el corte da faltante de $28 sobre $1,288');await shot(c,tag+'-15-corte');
+  await c.click('text=📝 Explicar');await c.fill('#cfN','cambio mal dado');await c.click('#cfGo');await c.waitForSelector('.modal >> text=cambio mal dado');ok(true,tag+': se explica la diferencia');await c.evaluate(()=>closeModal());await shot(c,tag+'-16-cortes');
   await tab(c,'Resumen');ok(/Merma[\s\S]*\$39[\s\S]*1 · No pasó por él/.test(await c.locator('#sBody').innerText()),tag+': el resumen muestra la merma del día');await shot(c,tag+'-10-resumen');
 }
 (async()=>{
@@ -126,7 +140,11 @@ async function flow(m,c,tag){
     ok(await A.evaluate(()=>!extActive().length&&!S.extOn),'la tablet no recibe pedidos por teléfono');
     // dueño
     const D=await device(b,'dueño',PHONE);await login(D,'dueno','9090');await wait(D,()=>SRV.role==='dueno'&&S.sales[0].tickets===2);
-    ok(/Por teléfono, cobrado\s*\$118/.test(await D.locator('.o-card >> nth=0').innerText()),'el dueño ve lo cobrado por teléfono');ok(/Merma[\s\S]*\$39/.test(await D.locator('.o-card >> nth=0').innerText()),'el dueño ve la merma');await shot(D,'dueno');
+    ok(/Por teléfono, cobrado\s*\$118/.test(await D.locator('.o-card >> nth=0').innerText()),'el dueño ve lo cobrado por teléfono');ok(/Merma[\s\S]*\$39/.test(await D.locator('.o-card >> nth=0').innerText()),'el dueño ve la merma');ok(/Faltan \$28/.test(await D.locator('.o-card >> nth=0').innerText()),'el dueño ve el corte y el faltante');await D.click('.o-card >> text=Faltan $28');ok(await D.locator('.modal >> text=cambio mal dado').count()===1&&await D.locator('.modal >> text=Corregir').count()===0,'y abre el detalle');await shot(D,'dueno-corte');await D.evaluate(()=>closeModal());await shot(D,'dueno');
+    // gerente: corrige el conteo; cobrar con la caja cerrada avisa
+    const G=await device(b,'gerente',PHONE);await login(G,'gerente','3333');await wait(G,()=>SRV.role==='gerente'&&S.cash[0]&&S.cash[0].closed.length===1);
+    await tab(G,'Caja');await G.click('.xcard');await G.click('text=Corregir conteo');await G.fill('#cfA','1288');await G.fill('#cfN','billete atorado');await G.click('#cfGo');await G.waitForSelector('.cash-res:has-text("Cuadra")');ok(true,'el gerente corrige el conteo');await G.evaluate(()=>closeModal());
+    await tab(G,'Mesas');await G.click('.tcard:has-text("Mesa 5")');await G.click('text=💰 Cobrar');ok(await G.locator('.modal >> text=La caja está cerrada').count()===1,'avisa si se va a cobrar con la caja cerrada');await G.evaluate(()=>closeModal());
     // servidor sin la actualización 006: el panel sigue como antes
     await M.evaluate(()=>{const o=rpc;rpc=async(f,a)=>{const r=await o(f,a);if(f==='get_state')delete r.ext;return r}});await wait(M,()=>!S.extOn);
     ok(await M.locator('#sTabs >> text=Teléfono').count()===0&&await M.evaluate(()=>{tableDetail(5);return document.querySelector('#modalRoot').innerText.includes('Agregar al pedido')}),'sin la actualización 006 se oculta Teléfono y sí se puede tomar pedido en mesa');

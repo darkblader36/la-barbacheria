@@ -42,7 +42,7 @@ PIN de 4 a 8 dígitos. Se recomiendan **6 dígitos** para gerente y dueño.
 |---|---|
 | Pedir, llamar al mesero, propina, pedir cuenta, cerrar con código | Tablet de su propia mesa |
 | Cambiar estado de pedidos, atender llamados, agotados, capturar pedidos (mesa, teléfono o mensaje) | Mesero o más |
-| Cobrar, ver ventas del día, liberar mesa sin pagar, cancelar pedidos por teléfono (si cocina ya empezó: motivo y PIN de gerente) | Cajero o más |
+| Cobrar, ver ventas del día, liberar mesa sin pagar, cancelar pedidos por teléfono (si cocina ya empezó: motivo y PIN de gerente), abrir y cerrar caja (sacar efectivo: PIN de gerente) | Cajero o más |
 | Cancelar pedidos, cambiar PIN de su sucursal, ver registro de cambios | Gerente o más |
 | Todas las sucursales, todos los PIN | Dueño |
 

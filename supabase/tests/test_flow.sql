@@ -270,5 +270,66 @@ select pg_temp.ok((public.get_state()#>>'{sales,0,total}')::numeric = :v0 + 174 
 select pg_temp.as_dev('0d');
 select pg_temp.ok((select data->>'autorizo' = 'gerente' and data->>'motivo' = 'no_paso' and data->>'estados' = '["preparando", "nuevo"]' from public.audit_log where action = 'cancelar_pedido_tel' and entity_id = :'v_e3'), 'queda en el registro quién autorizó, motivo y estado');
 
+-- 13. Corte de caja
+select pg_temp.as_dev('0b');
+select pg_temp.fails('select public.open_cash(0::smallint,500)', 'mesero no abre la caja');
+select pg_temp.ok(public.get_state()->>'cash' is null, 'mesero no ve la caja');
+select pg_temp.as_dev('10');
+select pg_temp.ok(public.get_state()->>'cash' is null, 'la tablet no ve la caja');
+select pg_temp.as_dev('0c');
+select pg_temp.ok((public.get_state()#>>'{cash,0,loose}')::numeric = 0, 'los cobros anteriores a usar la caja no cuentan como sueltos');
+select pg_temp.fails('select public.open_cash(0::smallint,-1)', 'fondo negativo');
+select pg_temp.fails('select public.open_cash(1::smallint,500)', 'cajero no abre la caja de otra sucursal');
+select public.open_cash(0::smallint,500)->>'id' as c1 \gset
+select pg_temp.fails('select public.open_cash(0::smallint,500)', 'una sola caja abierta por sucursal');
+create or replace function pg_temp.sale(o text) returns text language sql as $$
+  select public.place_ext(o::uuid,0::smallint,'[{"pid":"d1","qty":2}]','{"channel":"telefono","delivery":"recoger","name":"Caja"}')->>'visit' $$;
+select pg_temp.sale('bbbbbbbb-0000-0000-0000-000000000001') as s1 \gset
+select pg_temp.sale('bbbbbbbb-0000-0000-0000-000000000002') as s2 \gset
+select pg_temp.sale('bbbbbbbb-0000-0000-0000-000000000003') as s3 \gset
+select pg_temp.sale('bbbbbbbb-0000-0000-0000-000000000004') as s4 \gset
+select public.charge_visit(:'s1','Efectivo',0::smallint);
+select public.charge_visit(:'s2','Tarjeta',10::smallint);
+select pg_temp.fails(format('select public.charge_visit(%L,%L,0::smallint,%L)', :'s3','Mixto','[{"method":"Efectivo","amount":50}]'), 'el desglose debe sumar el total');
+select pg_temp.fails(format('select public.charge_visit(%L,%L,0::smallint,%L)', :'s3','Mixto','[{"method":"Vales","amount":78}]'), 'el desglose solo acepta efectivo, tarjeta y transferencia');
+select pg_temp.fails(format('select public.charge_visit(%L,%L,0::smallint,%L)', :'s3','Mixto','[{"method":"Efectivo","amount":100},{"method":"Tarjeta","amount":-22}]'), 'el desglose no acepta negativos');
+select public.charge_visit(:'s3','Mixto',0::smallint,'[{"method":"Efectivo","amount":50},{"method":"Transferencia","amount":28}]');
+select public.place_order(gen_random_uuid(), '[{"pid":"d1","qty":1}]', 0::smallint, 8::smallint);
+select visit_id::text as s5 from public.tables where branch_id=0 and table_no=8 \gset
+select pg_temp.fails('select public.confirm_paid(0::smallint,8::smallint,$j$[{"method":"Efectivo","amount":1}]$j$)', 'al confirmar una mesa el desglose también debe sumar');
+select pg_temp.ok((public.charge_visit(:'s5','Dividir cuenta',0::smallint,'[{"method":"Efectivo","amount":19.5},{"method":"Tarjeta","amount":19.5}]')->>'ok')::boolean, 'cuenta de mesa dividida con desglose');
+select public.release_table(0::smallint,8::smallint);
+select pg_temp.ok((public.move_cash('cccccccc-0000-0000-0000-000000000001',:'c1','entrada',100,'Cambio')->>'ok')::boolean, 'cajero registra una entrada');
+select pg_temp.ok((public.move_cash('cccccccc-0000-0000-0000-000000000001',:'c1','entrada',100,'Cambio')->>'duplicado')::boolean, 'reenviar la entrada no duplica');
+select pg_temp.fails(format('select public.move_cash(gen_random_uuid(),%L,%L,10,%L)', :'c1','entrada',' '), 'pide el concepto');
+select pg_temp.ok(public.move_cash(gen_random_uuid(),:'c1','salida',80,'Hielo','2222')->>'error' = 'pin', 'una salida pide PIN de gerente');
+select pg_temp.ok((public.move_cash(gen_random_uuid(),:'c1','salida',80,'Hielo','3333')->>'ok')::boolean, 'con PIN de gerente se registra la salida');
+select pg_temp.ok(public.get_state()#>>'{cash,0,open,id}' = :'c1' and public.get_state()#>>'{cash,0,open,summary}' is null, 'cajero ve su turno pero no cuánto debe haber');
+select pg_temp.ok((select count(*) from public.visits where id = :'s1') = 1, 'cajero sigue viendo sus ventas');
+select pg_temp.fails('select * from public.cash_sessions', 'nadie lee la tabla de caja directamente');
+select pg_temp.as_dev('11');
+-- 500 fondo + 78 + 50 + 19.5 efectivo + 100 entrada - 80 salida
+select pg_temp.ok((public.get_state()#>>'{cash,0,open,summary,expected}')::numeric = 667.5, 'gerente ve el efectivo esperado');
+select pg_temp.ok((public.get_state()#>>'{cash,0,open,summary,tarjeta}')::numeric = 85.8+19.5 and (public.get_state()#>>'{cash,0,open,summary,transferencia}')::numeric = 28 and (public.get_state()#>>'{cash,0,open,summary,otro}')::numeric = 0, 'tarjeta y transferencia por separado');
+select pg_temp.as_dev('0f');
+select pg_temp.fails(format('select public.close_cash(%L,1)', :'c1'), 'mesero de otra sucursal no cierra la caja');
+select pg_temp.as_dev('0c');
+select public.close_cash(:'c1',650);
+select pg_temp.ok((select (e->>'counted')::numeric - (e#>>'{summary,expected}')::numeric = -17.5 from (select public.get_state()#>'{cash,0,closed,0}' as e) q), 'al cerrar se revela la diferencia: faltan 17.50');
+select pg_temp.fails(format('select public.close_cash(%L,667.5)', :'c1'), 'no se vuelve a contar un turno cerrado');
+select pg_temp.fails(format('select public.move_cash(gen_random_uuid(),%L,%L,10,%L)', :'c1','entrada','x'), 'sin movimientos en un turno cerrado');
+select pg_temp.ok((public.fix_cash(:'c1','Se dio mal un cambio')->>'ok')::boolean, 'cajero explica la diferencia');
+select pg_temp.fails(format('select public.fix_cash(%L,%L,667.5)', :'c1','x'), 'cajero no corrige el conteo');
+select public.charge_visit(:'s4','Efectivo',0::smallint);
+select pg_temp.ok((public.get_state()#>>'{cash,0,loose}')::numeric = 78, 'cobrar con la caja cerrada se permite y se avisa');
+select pg_temp.as_dev('11');
+select public.fix_cash(:'c1','Había un billete atorado',667.5);
+select pg_temp.ok((public.get_state()#>>'{cash,0,closed,0,counted}')::numeric = 667.5 and (public.get_state()#>>'{cash,0,closed,0,fixed}')::boolean, 'gerente corrige el conteo y queda marcado');
+select pg_temp.ok((public.open_cash(0::smallint,300)->>'ok')::boolean, 'se abre el siguiente turno');
+select pg_temp.ok((public.get_state()#>>'{cash,0,open,summary,expected}')::numeric = 300, 'el turno nuevo empieza limpio');
+select pg_temp.as_dev('0d');
+select pg_temp.ok(jsonb_array_length(public.get_state()->'cash') >= 3, 'el dueño ve la caja de todas las sucursales');
+select pg_temp.ok((select count(*) from public.audit_log where entity = 'cash') = 7, 'cada movimiento de caja queda en el registro');
+
 reset role;
 do $$ begin raise notice 'TODAS LAS PRUEBAS PASARON'; end $$;

@@ -30,8 +30,8 @@ img/                       fotos de demostración (Unsplash) y img/CREDITS.md co
 dist/                      versión de un solo archivo para el celular (generada)
 tools/build_single.py      genera dist/
 tools/gen_menu_seed.py     genera supabase/seed_menu.sql desde MENU de index.html
-tools/test_server.sh       prueba el esquema en un Postgres local (131 pruebas; LB_BASE=<commit> prueba las migraciones; LB_UI=1 prueba las pantallas; LB_PORT=<puerto> permite correr varias a la vez)
-tools/test_ui_local.js     pantallas reales contra el Postgres local, sin Supabase (59 verificaciones; la llama LB_UI=1 tools/test_server.sh)
+tools/test_server.sh       prueba el esquema en un Postgres local (165 pruebas; LB_BASE=<commit> prueba las migraciones; LB_UI=1 prueba las pantallas; LB_PORT=<puerto> permite correr varias a la vez)
+tools/test_ui_local.js     pantallas reales contra el Postgres local, sin Supabase (78 verificaciones; la llama LB_UI=1 tools/test_server.sh)
 tools/test_e2e.js          prueba de punta a punta contra Supabase (sucursal de pruebas)
 vendor/supabase.js         librería oficial supabase-js (MIT), incluida para no depender de otro sitio
 supabase/schema.sql        tablas, RLS, funciones del negocio y tiempo real
@@ -52,6 +52,7 @@ Sin base de datos todavía. Forma del objeto guardado en `lb_demo_v1`:
   off:      { [productId]: true },               // productos agotados
   sales:    { "0".."2": { total, tickets, tips, desserts, extTotal, extTickets } },
   ext:      { "0".."2": [ PedidoTel ] }            // teléfono o mensaje
+  cash:     { "0".."2": { open: Turno | null, loose, looseAt, closed: [Corte] } }   // caja; loose = cobrado con la caja cerrada
 }
 
 PedidoTel = { visitId, folio, channel, delivery, name, phone, address, note, openedAt, paidAt, closedAt, cancelled, method, tipPct, orders, reason, reasonNote, lost }   // lost: merma, null si cocina no había empezado
@@ -70,6 +71,7 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 ### Servidor (`supabase/schema.sql`)
 - Tablas: `branches`, `tables` (estado actual), `visits` (de abrir a liberar la mesa: propina, método, totales), `orders`, `order_items`, `calls`, `payments`, `visit_secrets` (código de cierre, solo personal), `menu_items`, `menu_extras`, `sold_out` (por sucursal), `role_pins` (hash), `sessions` (dispositivo → rol), `pin_attempts`, `audit_log`.
 - `ext_orders`: datos del cliente de pedidos por teléfono o mensaje. Cada uno es una `visit` con `table_no = 0` (sin fila en `tables`), así entra solo en las ventas del día. Se cierra cuando está pagado y entregado.
+- `cash_sessions` (turnos de caja, uno abierto por sucursal) y `cash_moves` (entradas y salidas). Un trigger liga cada fila de `payments` al turno abierto (`cash_id`); si no hay, queda sin ligar y se avisa. Nadie lee estas tablas directo: solo por `get_state().cash`. Al cobrar mixto o dividido se guarda una fila de `payments` por forma de pago.
 - Roles: `mesa` (tablet vinculada), `mesero`, `cajero`, `gerente`, `dueno`. PIN por rol y sucursal; el del dueño es global.
 - Las tablas solo se leen (RLS por rol y sucursal). Todo cambio pasa por funciones RPC que validan, calculan precios y totales, y escriben en `audit_log`.
 - `get_state()` devuelve todo lo visible para el dispositivo, con forma parecida al estado de la demo.
@@ -88,12 +90,13 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - Cierre de mesa con código de 4 dígitos.
 - Modo kiosco: la tablet no sale del menú. Menú secreto: mantener el logo 5 segundos + PIN del gerente (pasar la cuenta a otra mesa, cambiar la tablet de mesa o sucursal, recargar, desvincular).
 - Personal captura pedidos: en Mesas → mesa → "✍️ Tomar pedido" (cliente que no usa la tablet), y en la pestaña "📞 Teléfono" (llamadas y mensajes: nombre, teléfono, para recoger o a domicilio, nota; folio del día). Captura: mesero o más. Cobrar (con forma de pago y propina) y cancelar: cajero o más. Si cocina ya empezó, cancelar pide motivo y PIN del gerente, y se registra como merma del día (Resumen y dueño); un pedido pagado no se cancela.
+- Corte de caja (pestaña "💵 Caja", cajero o más): abrir con fondo, entradas, salidas (PIN del gerente), corte con conteo a ciegas (el cajero ve lo esperado hasta cerrar; el gerente siempre), faltante o sobrante, comentario, y corrección del conteo por gerente. Cobrar con la caja cerrada se permite pero avisa. El dueño ve la caja y los últimos cortes de cada sucursal.
 - Vista del dueño: recaudado del día por sucursal, mesas abiertas, propinas y ticket promedio (solo dentro del mismo dispositivo).
 - Diálogos propios (no los del navegador) y funcionamiento aunque el navegador bloquee el almacenamiento.
 - Servidor (integrado a `main`): Supabase instalado; cada dispositivo elige Demo o Restaurante (servidor); la app funciona en modo servidor con PIN por rol, vinculación de tablets y tiempo real entre dispositivos, probado con tres dispositivos simulados.
 
 ## Servidor: avances (rama `feature/servidor`)
-- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, hoy 131 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
+- [x] **Avance 1:** esquema, reglas de seguridad, funciones y prueba local (`tools/test_server.sh`, hoy 165 pruebas: permisos por rol y sucursal, precios del servidor, pedidos sin duplicar, propina fija, cobro, cierre con código, bloqueo de PIN).
 - [x] **Avance 2:** modo por dispositivo en `index.html`: "Demo" (localStorage, igual que antes) o "Restaurante (servidor)". En modo servidor no se escribe `lb_demo_v1`.
 - [x] **Avance 3:** acceso con PIN verificado por el servidor (mesero, cajero, gerente por sucursal; dueño global) y vinculación de tablets con PIN de gerente. El rol lo dicta el servidor y sobrevive a recargas. Salir pide PIN.
 - [x] **Avance 4:** tiempo real por sucursal (Supabase Realtime, aviso en ~1 s) con lectura de respaldo cada 20 s; indicador "En línea / Sin conexión"; bandeja de pedidos por enviar que se reintenta sin duplicar.
@@ -104,8 +107,9 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - [x] **Pasar la cuenta desde la tablet:** el menú del gerente de la tablet tiene "📤 Pasar la cuenta a otra mesa" (clientes que se cambian de mesa; la tablet se queda) además de "🔁 Cambiar esta tablet de mesa o sucursal" (la tablet se mueve con su cuenta). Aplicado en Supabase (`supabase/migrations/004_pasar_cuenta.sql`), probado e integrado a `main`.
 - [x] **Mesa abierta sin pedidos:** al tocar la bienvenida la tablet abre la mesa; si no tiene pedidos, llamados ni pagos, cuenta como libre al pasar o mover una cuenta (la apertura vacía se cancela y queda en `audit_log` como `cancelar_mesa_vacia`). Aplicado en Supabase (`supabase/migrations/005_mesa_vacia.sql`), probado e integrado a `main`.
 - [x] **Pedidos capturados por el personal:** tomar pedido en mesa, pestaña 📞 Teléfono (llamadas y mensajes) y cobro desde el panel con forma de pago y propina. Aplicado en Supabase (`supabase/migrations/006_pedidos_personal.sql`), probado e integrado a `main`.
-- [x] **Cancelar por teléfono con motivo, PIN y merma:** aplicado en Supabase (`supabase/migrations/007_cancelar_con_pin.sql`), probado e integrado a `main`. `get_state().ver` indica la última actualización aplicada (hoy 7).
-- [ ] **Avance 5:** prueba en dispositivos reales (un iPhone y dos Android: tablet de mesa, panel y dueño).
+- [x] **Cancelar por teléfono con motivo, PIN y merma:** aplicado en Supabase (`supabase/migrations/007_cancelar_con_pin.sql`), probado e integrado a `main`. `get_state().ver` indica la última actualización aplicada (007 = 7).
+- [x] **Avance 5:** la persona usuaria probó con varios dispositivos reales y reportó que todo funciona.
+- [ ] **Corte de caja** (integrado a `main`): la app lo activa sola con `get_state().ver >= 8`. **Falta:** aplicar `supabase/migrations/008_corte_caja.sql` en Supabase y repetir `tools/test_e2e.js` (serán 53 verificaciones).
 - Proyecto Supabase `La Barbacheria` (us-east-1): esquema, menú, PIN de las 3 sucursales y acceso anónimo listos. La URL y la clave *publishable* están en `index.html` (son públicas).
 - Sucursal de pruebas `9 · Pruebas (no usar)` con 2 mesas y PIN aleatorios fuera del repositorio; la app no la muestra ni la suma. Prueba: `tools/test_e2e.js` (49 verificaciones con cuatro dispositivos simulados: vinculación, una tablet por mesa, menú secreto, cambio de mesa con su cuenta, mover mesa por cajero con aviso en la tablet de origen y en la de destino, pasar la cuenta desde el menú del gerente, PIN, pedido en vivo, precios del servidor, cocina, llamado, cuenta, permisos de cobro, código de cierre, recarga).
 - Pendiente: probar la vista del dueño con su PIN real; revocar el token de la API de Supabase.
@@ -115,7 +119,7 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 2. **Funcionamiento sin internet**: PWA con service worker y cola local de pedidos que se sincroniza al volver la conexión. *Opus, esfuerzo medio. Requiere el punto 1.* **Decisión tomada:** en cada sucursal, router con respaldo automático 4G/5G (unos 1,000 a 1,500 MXN más plan de datos), porque mantiene a tablets, panel y dueño conectados en tiempo real desde cualquier lugar. Revisar antes la señal celular de cada local. Una mini PC local queda como opción futura solo si se necesita operar sin internet ni red celular.
 3. ~~**Admin con pedidos de mesa**~~: hecho (ver avances).
 4. **Registro de cambios y permisos por empleado**: quién modificó o canceló cada pedido, y qué puede hacer cada rol (mesero, cajero, gerente). *Sonnet, esfuerzo medio.*
-5. **Corte de caja**: apertura y cierre de turno, efectivo contra tarjeta, faltantes y sobrantes. *Sonnet, esfuerzo medio.*
+5. ~~**Corte de caja**~~: hecho (ver avances). Falta aplicar la actualización 008 en Supabase.
 6. **Tickets**: ticket de cuenta con código QR de autofactura, y comanda para cocina. Impresión desde el navegador en 58 u 80 mm. *Sonnet, esfuerzo medio.*
 7. **Autofactura**: el cliente escanea el QR, captura sus datos fiscales y el sistema timbra la factura mediante un PAC. *Opus, esfuerzo medio. Revisada por contador.*
 8. **Descuentos y cortesías** con autorización de gerente. *Sonnet, esfuerzo bajo a medio.*

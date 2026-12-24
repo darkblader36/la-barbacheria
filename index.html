@@ -276,6 +276,17 @@ textarea:focus{border-color:var(--red)}
 .xcard{width:100%;background:#fff;box-shadow:var(--sh);border-radius:16px;padding:14px;margin-bottom:10px;display:flex;gap:12px;align-items:center;text-align:left}
 .xcard .grow{flex:1;min-width:0}
 .xcard.done{opacity:.6;box-shadow:none}
+/* corte de caja */
+.kv{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid rgba(0,0,0,.06)}
+.kv.b{font-weight:800;font-size:18px;border:0}
+.cash-res{border-radius:16px;padding:16px;text-align:center;font-weight:800;font-size:24px;margin-bottom:8px;background:#e8f7ec;color:#1c7a37}
+.cash-res.bad{background:#fdeaea;color:#b3201d}.cash-res.more{background:#fff4dc;color:#8a5a00}
+.cash-res small{display:block;font-size:13px;font-weight:600;margin-top:4px}
+.bills{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;margin-top:8px}
+.bills label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700}
+.bills input,.split input{height:44px;border:0;border-radius:12px;background:var(--panel2);text-align:center;font-size:16px;color:var(--txt);width:84px}
+.split{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-weight:700}.split span{flex:1}.split input{width:110px}
+.warn{background:#fff4dc;color:#8a5a00;border-radius:14px;padding:12px 14px;font-weight:600;margin:0 0 14px;line-height:1.4}
 #net{position:fixed;left:10px;bottom:10px;z-index:60;font-size:12px;font-weight:600;padding:4px 10px;border-radius:99px;background:#1f8a4c;color:#fff;opacity:.9;pointer-events:none}
 #net.off{background:#e5322d}
 </style>
@@ -449,8 +460,9 @@ function load(){
   s.off = s.off||{};
   s.sales = s.sales||{};
   s.ext = s.ext||{};            // pedidos por teléfono o mensaje, por sucursal
+  s.cash = s.cash||{};          // caja por sucursal: {open, loose, looseAt, closed}
   BRANCHES.forEach((b,i)=>{
-    s.branches[i]=s.branches[i]||{};s.ext[i]=s.ext[i]||[];
+    s.branches[i]=s.branches[i]||{};s.ext[i]=s.ext[i]||[];s.cash[i]=s.cash[i]||{open:null,loose:0,closed:[]};
     for(let t=1;t<=TABLES;t++) s.branches[i][t]=s.branches[i][t]||blankTable();
     s.sales[i]=s.sales[i]||{total:0,tickets:0,tips:0,desserts:0};
   });
@@ -483,7 +495,7 @@ const ERR={sin_sesion:"La sesión terminó. Entra de nuevo con tu PIN.",sin_perm
   propina_fija:"La propina ya quedó fija.",sin_pedidos:"La mesa no tiene pedidos.",estado_invalido:"La mesa cambió de estado. Intenta de nuevo.",mesa_pagada:"La mesa ya está pagada.",
   pedido_cancelado:"El pedido fue cancelado.",bloqueado:"Demasiados intentos. Espera 10 minutos.",pin:"PIN incorrecto.",codigo:"Código incorrecto.",no_pagada:"El pago aún no se confirma en el panel del restaurante.",
   mesa_invalida:"Mesa no válida.",sucursal_invalida:"Sucursal no válida.",mesa_vinculada:"Esa mesa ya tiene una tablet vinculada.",
-  requiere_dueno:"Para mover una cuenta a otra sucursal se necesita el PIN del dueño.",destino_ocupado:"La mesa elegida tiene una cuenta abierta.",visita_inexistente:"La cuenta ya no existe.",sin_cuenta:"Esta mesa no tiene una cuenta abierta.",ya_pagada:"Esa cuenta ya está pagada.",cuenta_cerrada:"Ese pedido ya está terminado.",falta_nombre:"Escribe el nombre del cliente.",falta_direccion:"Escribe la dirección de entrega.",motivo_invalido:"Elige el motivo de la cancelación.",datos_invalidos:"Revisa los datos del cliente.",metodo_invalido:"Elige la forma de pago.",propina_invalida:"La propina debe ser de 0 a 100%.",pedido_vacio_o_muy_grande:"El pedido está vacío o es demasiado grande.",mesa_invalida:"Elige otra mesa."};
+  requiere_dueno:"Para mover una cuenta a otra sucursal se necesita el PIN del dueño.",destino_ocupado:"La mesa elegida tiene una cuenta abierta.",visita_inexistente:"La cuenta ya no existe.",sin_cuenta:"Esta mesa no tiene una cuenta abierta.",ya_pagada:"Esa cuenta ya está pagada.",cuenta_cerrada:"Ese pedido ya está terminado.",falta_nombre:"Escribe el nombre del cliente.",falta_direccion:"Escribe la dirección de entrega.",desglose_invalido:"El desglose no suma el total.",monto_invalido:"Revisa la cantidad.",falta_concepto:"Escribe el concepto.",caja_ya_abierta:"La caja ya estaba abierta.",caja_cerrada:"Ese turno de caja ya está cerrado.",motivo_invalido:"Elige el motivo de la cancelación.",datos_invalidos:"Revisa los datos del cliente.",metodo_invalido:"Elige la forma de pago.",propina_invalida:"La propina debe ser de 0 a 100%.",pedido_vacio_o_muy_grande:"El pedido está vacío o es demasiado grande.",mesa_invalida:"Elige otra mesa."};
 const isNet=e=>!(e&&e.code)&&/fetch|network|load failed|timeout|conexi/i.test(String(e&&(e.message||e)));
 function errText(e){const m=String(e&&(e.message||e.error||e)||"");const k=ERR[m]?m:Object.keys(ERR).find(k=>m.includes(k));if(k)return ERR[k];
   if(isNet(e))return "Sin conexión con el servidor. Revisa el internet.";return "Error del servidor: "+m.slice(0,80)}
@@ -505,7 +517,7 @@ const msOf=x=>x?Date.parse(x):null;
 const ordersOf=x=>(x.orders||[]).filter(o=>x.cancelled||o.status!=="cancelado").map(o=>({id:o.id,time:msOf(o.time),status:o.status,src:o.source,
   items:(o.items||[]).map(i=>({pid:i.pid,name:i.name,cat:i.cat,price:+i.price,extra:+i.extra,qty:i.qty,opts:i.opts||[],note:i.note||""}))}));
 function srvApply(st){
-  const s={branches:{},off:{},sales:{},ext:{},extOn:Array.isArray(st.ext),ver:st.ver||0}; /* extOn: el servidor ya tiene la actualización 006 */
+  const s={branches:{},off:{},sales:{},ext:{},cash:{},extOn:Array.isArray(st.ext),ver:st.ver||0}; /* extOn: el servidor ya tiene la actualización 006 */
   const ensure=i=>{if(!s.branches[i]){s.branches[i]={};for(let t=1;t<=TABLES;t++)s.branches[i][t]=blankTable();s.sales[i]={total:0,tickets:0,tips:0,desserts:0}}return s.branches[i]};
   BRANCHES.forEach((_,i)=>ensure(i));ensure(L.branch);
   (st.tables||[]).forEach(x=>{const b=ensure(x.branch);
@@ -514,6 +526,10 @@ function srvApply(st){
       calls:(x.calls||[]).map(c=>({id:c.id,time:msOf(c.time),reason:c.reason}))}});
   (st.ext||[]).forEach(x=>(s.ext[x.branch]=s.ext[x.branch]||[]).push({visitId:x.visit_id,folio:x.folio,channel:x.channel,delivery:x.delivery,name:x.name,phone:x.phone,address:x.address,note:x.note,
     openedAt:msOf(x.opened_at),paidAt:msOf(x.paid_at),closedAt:msOf(x.closed_at),cancelled:x.cancelled,method:x.method,tipPct:x.tip_pct??0,reason:x.cancel_reason||null,reasonNote:x.cancel_note||"",lost:x.cancel_lost==null?null:+x.cancel_lost,orders:ordersOf(x)}));
+  (st.cash||[]).forEach(c=>{
+    const mv=x=>(x.moves||[]).map(m=>({kind:m.kind,amount:+m.amount,concept:m.concept,time:msOf(m.time)})),o=c.open;
+    s.cash[c.branch]={loose:+c.loose||0,open:o&&{id:o.id,openedAt:msOf(o.opened_at),opening:+o.opening,sum:o.summary||null,moves:mv(o)},
+      closed:(c.closed||[]).map(x=>({id:x.id,openedAt:msOf(x.opened_at),closedAt:msOf(x.closed_at),opening:+x.opening,counted:+x.counted,sum:x.summary,note:x.note||"",fixed:x.fixed,moves:mv(x)}))}});
   (st.sold_out||[]).forEach(o=>{if(o.branch===L.branch)s.off[o.pid]=true});
   Object.entries(st.sales||{}).forEach(([b,v])=>{s.sales[b]={total:+v.total,tickets:+v.tickets,tips:+v.tips,desserts:+v.desserts,extTotal:+v.ext_total||0,extTickets:+v.ext_tickets||0}});
   /* pedidos de esta tablet que aún no llegan al servidor (sin internet) */
@@ -986,7 +1002,7 @@ function renderStaff(){
   $("soundBtn").textContent=soundOn?"🔔 Sonido":"🔕 Silencio";
   const al=alertsArr().length;
   const newO=tablesArr().reduce((a,{t})=>a+t.orders.filter(o=>o.status==="nuevo").length,0)+extActive().reduce((a,x)=>a+x.orders.filter(o=>o.status==="nuevo").length,0);
-  const tabs=[["pedidos","🔥 Pedidos",newO],...(extOn()?[["tel","📞 Teléfono",extActive().length]]:[]),["alertas","🔔 Alertas",al],["mesas","🪑 Mesas",0],["menu","📋 Menú / agotados",0],["resumen","📊 Resumen",0]].concat(srv()&&canRole("gerente")?[["corr","🛠️ Correcciones",0]]:[]);
+  const tabs=[["pedidos","🔥 Pedidos",newO],...(extOn()?[["tel","📞 Teléfono",extActive().length]]:[]),["alertas","🔔 Alertas",al],["mesas","🪑 Mesas",0],["menu","📋 Menú / agotados",0],["resumen","📊 Resumen",0],...(cashOn()&&canRole("cajero")?[["caja","💵 Caja",0]]:[])].concat(srv()&&canRole("gerente")?[["corr","🛠️ Correcciones",0]]:[]);
   $("sTabs").innerHTML=tabs.map(([id,n,b])=>`<button class="tab ${sTab===id?"on":""}" onclick="sTab='${id}';renderStaff()">${n}${b?`<span class="badge">${b}</span>`:""}</button>`).join("");
   const B=$("sBody");
   if(sTab==="pedidos"){
@@ -1018,6 +1034,7 @@ function renderStaff(){
       CATS.map(c=>`<div class="sec-title">${c.name}</div>`+MENU.filter(m=>m.cat===c.id).map(m=>`<div class="mrow"><span style="font-size:26px">${m.em}</span><div class="grow"><b>${m.name}</b><br><small style="color:var(--mut)">${fmt(m.price)}</small></div><span style="color:var(--mut);font-size:13px">${S.off[m.id]?"Agotado":"Disponible"}</span><button class="switch ${S.off[m.id]?"":"on"}" onclick="toggleOff('${m.id}')"></button></div>`).join("")).join("");
   }
   if(sTab==="corr")renderCorr(B);
+  if(sTab==="caja")renderCash(B);
   if(sTab==="resumen"){
     const s=S.sales[L.branch];
     const open=tablesArr().filter(x=>x.t.status!=="libre");
@@ -1052,7 +1069,7 @@ function renderOwner(){
       <div class="o-kv"><div><small>Mesas ocupadas</small><b>${r.open} / ${TABLES}</b></div><div><small>En curso</small><b class="money">${fmt(r.openSub)}</b></div>
       <div><small>Pedidos en cocina</small><b>${r.kitchen}</b></div><div><small>Piden la cuenta</small><b>${r.bill}</b></div>
       <div><small>Cuentas cerradas</small><b>${r.s.tickets}</b></div><div><small>Propinas</small><b class="money">${fmt(r.s.tips)}</b></div>
-      ${extOn()?`<div><small>Por teléfono, cobrado</small><b class="money">${fmt(r.s.extTotal||0)}</b></div><div><small>Por teléfono, por cobrar</small><b class="money">${fmt(r.exDue)}</b></div>${wasteH(r.i,"")}`:""}</div></div>`).join("")}</div>
+      ${extOn()?`<div><small>Por teléfono, cobrado</small><b class="money">${fmt(r.s.extTotal||0)}</b></div><div><small>Por teléfono, por cobrar</small><b class="money">${fmt(r.exDue)}</b></div>${wasteH(r.i,"")}`:""}${cashOn()?cashOwner(r.i):""}</div></div>`).join("")}</div>
     <p class="note center">${srv()?"En vivo desde el servidor: se actualiza solo con la actividad de las 3 sucursales.":"En el demo, las cifras se actualizan con la actividad de este dispositivo. Con el servidor en tiempo real, el dueño las verá desde su celular al instante."}</p>`;
 }
 function advance(n,oid,st){
@@ -1072,7 +1089,7 @@ function tableDetail(n){
   </div>
   <div class="mf wrap">
     ${t.status==="libre"||t.status==="ocupada"?`<button class="btn ${t.orders.length?"":"pri"} big" style="flex:1 1 100%" onclick="capTable(${n})">✍️ ${t.orders.length?"Agregar al pedido":"Tomar pedido"}</button>`:""}
-    ${(t.status==="ocupada"||t.status==="cuenta")&&canRole("cajero")?`<button class="btn ok big" style="flex:1" ${t.orders.length?"":"disabled"} onclick="${t.status==="ocupada"&&extOn()?`chargeOpen(${n})`:`confirmPaid(${n})`}">💰 ${t.status==="ocupada"&&extOn()?"Cobrar":"Confirmar pago completo"}</button>`:""}
+    ${(t.status==="ocupada"||t.status==="cuenta")&&canRole("cajero")?`<button class="btn ok big" style="flex:1" ${t.orders.length?"":"disabled"} onclick="${cashOn()||(t.status==="ocupada"&&extOn())?`chargeOpen(${n})`:`confirmPaid(${n})`}">💰 ${t.status==="ocupada"&&extOn()?"Cobrar":"Confirmar pago completo"}</button>`:""}
     ${t.status!=="libre"&&srv()&&canRole("cajero")?`<button class="btn" onclick="moveTable(${n})">↔️ Mover</button>`:""}
     ${t.status!=="libre"&&(t.status==="pagada"||canRole("cajero"))?`<button class="btn" onclick="ask('¿Liberar la mesa sin código? Se cancela la sesión.',()=>closeTable(${L.branch},${n}))">Liberar</button>`:""}
   </div></div>`);
@@ -1125,7 +1142,7 @@ function fixTo(m){
 function confirmPaid(n){
   if(srv()){closeModal();act("confirm_paid",{p_branch:L.branch,p_table:n}).then(r=>{if(r){const t=S.branches[L.branch][n];if(t.status!=="pagada"){t.status="pagada";t.closeCode=r.close_code}tableDetail(n)}});return}
   const t=S.branches[L.branch][n];
-  t.status="pagada";t.paidAt=now();t.closeCode=String(Math.floor(1000+Math.random()*9000));t.calls=[];
+  t.status="pagada";t.paidAt=now();t.closeCode=String(Math.floor(1000+Math.random()*9000));t.calls=[];cashPay(t);
   save();tableDetail(n);
 }
 function toggleSound(){soundOn=!soundOn;renderStaff();if(soundOn)beep()}
@@ -1317,7 +1334,7 @@ const CH={};
 const chT=()=>CH.ref[0]==="x"?extArr().find(e=>"x"+e.visitId===CH.ref):S.branches[L.branch][CH.ref];
 function chargeOpen(ref){
   CH.ref=String(ref);const t=chT();if(!t)return;
-  CH.m=t.method||null;
+  CH.m=t.method||null;CH.sp={};
   /* si todo lo capturó el personal, el cliente nunca eligió propina: se empieza en 0 */
   CH.tip=t.tipLocked?t.tipPct:t.orders.every(o=>o.src==="personal")?0:t.tipPct;chargeDraw();
 }
@@ -1325,26 +1342,165 @@ function chargeDraw(){
   const t=chT();if(!t)return closeModal();
   const tt=totals({...t,tipPct:CH.tip}),ext=CH.ref[0]==="x",pend=t.orders.some(o=>o.status!=="entregado");
   modal(`<div class="modal"><div class="mh"><h3>Cobrar ${ext?`#${t.folio} · ${esc(t.name)}`:`mesa ${CH.ref}`}</h3><button class="x" onclick="closeModal()">✕</button></div>
-  <div class="mb">${pend&&!ext?`<p style="margin:0;color:var(--yel);font-weight:600">Aún hay pedidos sin entregar. Después de cobrar ya no se puede agregar ni mover nada en esta mesa.</p>`:""}
+  <div class="mb">${cashOn()&&!cashB().open?`<p class="warn">La caja está cerrada: este cobro no entrará en ningún corte. <button class="btn" style="margin-top:8px" onclick="cashOpenForm()">Abrir caja primero</button></p>`:""}${pend&&!ext?`<p style="margin:0;color:var(--yel);font-weight:600">Aún hay pedidos sin entregar. Después de cobrar ya no se puede agregar ni mover nada en esta mesa.</p>`:""}
     <div class="opt-h">¿Cómo paga?</div><div class="choices">${[["💵","Efectivo"],["💳","Tarjeta"],["🏦","Transferencia"],["🔀","Mixto"],...(ext?[]:[["👥","Dividir cuenta"]])].map(([e,m])=>`<button class="choice ${CH.m===m?"on":""}" onclick="CH.m='${m}';chargeDraw()">${e} ${m}</button>`).join("")}</div>
+    ${chSplit()?`<div class="opt-h">¿Cuánto con cada forma?</div>${PAYS.map(([e,k])=>`<div class="split"><span>${e} ${k}</span><button class="btn" onclick="chRest('${k}')">Resto</button><input data-pay="${k}" inputmode="decimal" placeholder="$0" value="${esc(CH.sp[k]||"")}" oninput="CH.sp['${k}']=this.value;chLeft()"></div>`).join("")}<b id="chLeft"></b>`:""}
     <div class="opt-h">Propina${t.tipLocked?` <small>la eligió el cliente</small>`:""}</div>${t.tipLocked?`<b>${t.tipPct}%</b>`:`<div class="tips">${[...new Set([0,10,15,20,CH.tip])].map(p=>`<button class="choice ${CH.tip===p?"on":""}" onclick="CH.tip=${p};chargeDraw()">${p}%</button>`).join("")}</div>`}
     <div class="tot"><span>Subtotal</span><span class="money">${fmt(tt.sub)}</span></div><div class="tot"><span>Propina (${CH.tip}%)</span><span class="money">${fmt(tt.tip)}</span></div>
     <div class="tot big"><span>Total</span><span class="money">${fmt(tt.total)}</span></div></div>
   <div class="mf"><button class="btn ok big" style="flex:1" id="chGo" ${CH.m?"":"disabled"} onclick="chargeGo()">${CH.m?"Ya recibí el pago":"Elige cómo paga"}</button></div></div>`);
+  if(chSplit())chLeft();
 }
+/* desglose de un cobro mixto o dividido: sin él, la caja no puede cuadrar */
+const PAYS=[["💵","Efectivo"],["💳","Tarjeta"],["🏦","Transferencia"]];
+const chSplit=()=>cashOn()&&(CH.m==="Mixto"||CH.m==="Dividir cuenta");
+const chTotal=()=>totals({...chT(),tipPct:CH.tip}).total;
+const cents=n=>Math.round(n*100);
+const num=v=>{const t=String(v??"").replace(/[$,\s]/g,"");return /^\d*\.?\d{0,2}$/.test(t)&&t!==""&&t!=="."?+t:NaN};
+const chVal=k=>String(CH.sp[k]||"").trim()===""?0:num(CH.sp[k]);
+function chLeft(){
+  const l=cents(chTotal())-PAYS.reduce((a,[,k])=>a+cents(chVal(k)),0),el=$("chLeft");if(!el)return;
+  el.textContent=isNaN(l)?"Revisa las cantidades":l?(l>0?"Falta asignar ":"Te pasaste por ")+fmt(Math.abs(l)/100):"✓ Suma el total";
+  el.style.color=l===0?"#2fa84f":"var(--red)";$("chGo").disabled=l!==0;
+}
+function chRest(k){const r=cents(chTotal())-PAYS.reduce((a,[,q])=>a+(q===k?0:cents(chVal(q))||0),0);CH.sp[k]=r>0?String(r/100):"";document.querySelector(`[data-pay="${k}"]`).value=CH.sp[k];chLeft()}
 async function chargeGo(){
   const t=chT(),ext=CH.ref[0]==="x",ref=CH.ref;if(!t||!CH.m)return;
+  const split=chSplit()?PAYS.map(([,k])=>({method:k,amount:chVal(k)})).filter(p=>p.amount>0):null;
   if(srv()){
     $("chGo").disabled=true;
-    const r=await act("charge_visit",{p_visit_id:t.visitId,p_method:CH.m,p_tip_pct:CH.tip});
+    const r=await act("charge_visit",{p_visit_id:t.visitId,p_method:CH.m,p_tip_pct:CH.tip,...(split?{p_split:split}:{})});
     if(!r){if($("chGo"))$("chGo").disabled=false;return}
     toast(`✓ Cobrado ${fmt(+r.total)}`,"#2fa84f");return ext?closeModal():tableDetail(+ref);
   }
-  t.method=CH.m;t.tipPct=CH.tip;
+  t.method=CH.m;t.tipPct=CH.tip;t.split=split;
   if(!ext)return confirmPaid(+ref);
   t.paidAt=now();const tt=totals(t),s=S.sales[L.branch];s.total+=tt.sub;s.tips+=tt.tip;s.tickets++;
   s.desserts+=allItems(t).filter(i=>i.cat==="postres").reduce((a,i)=>a+i.qty,0);s.extTotal=(s.extTotal||0)+tt.sub;s.extTickets=(s.extTickets||0)+1;
-  extDone(t);closeModal();save();toast(`✓ Cobrado ${fmt(tt.total)}`,"#2fa84f");
+  cashPay(t);extDone(t);closeModal();save();toast(`✓ Cobrado ${fmt(tt.total)}`,"#2fa84f");
+}
+
+/* =========================================================
+   CORTE DE CAJA
+   Un turno abierto por sucursal. El cajero cuenta a ciegas: lo esperado se ve hasta cerrar (gerente lo ve siempre).
+   En la demo, S.cash[suc].open = {id, openedAt, opening, moves, pays:[{m,a}], tips, n}
+   ========================================================= */
+const cashOn=()=>!srv()||S.ver>=8;
+const cashB=b=>S.cash[b??L.branch]||{open:null,loose:0,closed:[]};
+const cashLoose=c=>srv()||isToday(c.looseAt||0)?c.loose:0;
+const CF={};
+/* demo: liga el cobro al turno abierto */
+function cashPay(t){
+  const c=S.cash[L.branch],tt=totals(t),pays=t.split||[{method:t.method||"Efectivo",amount:tt.total}];
+  if(!c.open){if(c.closed.length){if(!isToday(c.looseAt||0))c.loose=0;c.loose+=tt.total;c.looseAt=now()}return}
+  pays.forEach(p=>c.open.pays.push({m:p.method,a:p.amount}));c.open.tips+=tt.tip;c.open.n++;
+}
+function cashSum(o){
+  if(o.sum||srv())return o.sum;
+  const by=f=>o.pays.filter(f).reduce((a,p)=>a+cents(p.a),0)/100,mv=k=>o.moves.filter(m=>m.kind===k).reduce((a,m)=>a+cents(m.amount),0)/100;
+  const r={efectivo:by(p=>p.m==="Efectivo"),tarjeta:by(p=>p.m==="Tarjeta"),transferencia:by(p=>p.m==="Transferencia"),tickets:o.n,tips:o.tips,entradas:mv("entrada"),salidas:mv("salida")};
+  r.otro=by(()=>true)-r.efectivo-r.tarjeta-r.transferencia;r.otro=cents(r.otro)/100;
+  r.expected=cents(o.opening+r.efectivo+r.entradas-r.salidas)/100;return r;
+}
+const stamp=t=>(isToday(t)?"hoy":new Date(t).toLocaleDateString("es-MX",{day:"numeric",month:"short"}))+" "+hhmm(t);
+const diffOf=c=>cents(c.counted-c.sum.expected)/100;
+const diffTxt=d=>d===0?"Cuadra exacto":d<0?"Faltan "+fmt(-d):"Sobran "+fmt(d);
+const kv=(l,v,c="")=>`<div class="kv ${c}"><span>${l}</span><span class="money">${v}</span></div>`;
+const sumRows=(o,t)=>kv("Fondo inicial",fmt(o.opening))+kv("+ Cobrado en efectivo",fmt(+t.efectivo))+(+t.entradas?kv("+ Entradas",fmt(+t.entradas)):"")+(+t.salidas?kv("− Salidas",fmt(+t.salidas)):"")+kv("Efectivo que debe haber",fmt(+t.expected),"b");
+const otherRows=t=>kv("💳 Tarjeta",fmt(+t.tarjeta))+kv("🏦 Transferencia",fmt(+t.transferencia))+(+t.otro?kv("🔀 Mixto sin desglosar",fmt(+t.otro)):"")+kv("Total cobrado",fmt(cents(+t.efectivo+ +t.tarjeta+ +t.transferencia+ +t.otro)/100),"b")+kv(`Cuentas cobradas`,t.tickets)+kv("Propinas incluidas",fmt(+t.tips));
+const moveRows=l=>l.map(m=>kv(`${m.kind==="entrada"?"➕":"➖"} ${esc(m.concept)} <small style="color:var(--mut)">${hhmm(m.time)}</small>`,(m.kind==="entrada"?"+":"−")+fmt(m.amount))).join("");
+function renderCash(B){
+  const c=cashB(),o=c.open,loose=cashLoose(c),t=o&&canRole("gerente")?cashSum(o):null;
+  B.innerHTML=(loose?`<p class="warn">⚠️ Hoy se cobraron ${fmt(loose)} con la caja cerrada. Ese dinero no entra en ningún corte.</p>`:"")+
+  (o?`<div class="stat" style="margin-bottom:14px"><small>🟢 Caja abierta desde ${stamp(o.openedAt)}</small>
+      ${t?sumRows(o,t)+otherRows(t):kv("Fondo inicial",fmt(o.opening))+`<p style="color:var(--mut);margin:10px 0 0;font-size:14px">Lo que debe haber se muestra al cerrar, después de contar.</p>`}
+      ${o.moves.length?`<div class="opt-h">Entradas y salidas</div>${moveRows(o.moves)}`:""}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn" style="flex:1" onclick="cashMoveForm('entrada')">➕ Entrada</button><button class="btn" style="flex:1" onclick="cashMoveForm('salida')">➖ Salida</button>
+      <button class="btn pri big" style="flex:1 1 100%" onclick="cashCloseForm()">🔒 Hacer corte y cerrar</button></div></div>`
+    :`<div class="stat center" style="margin-bottom:14px;padding:22px 16px"><b>La caja está cerrada</b><p style="color:var(--mut);margin:6px 0 14px">Ábrela al empezar el turno, con el dinero que hay para dar cambio.</p><button class="btn pri big" style="width:100%" onclick="cashOpenForm()">💵 Abrir caja</button></div>`)+
+  (c.closed.length?`<div class="sec-title">Últimos cortes</div>${c.closed.map(x=>`<button class="xcard" onclick="cashDetail('${x.id}')"><div class="grow"><b>${stamp(x.closedAt)}</b><br><small style="color:var(--mut)">Cobrado ${fmt(cents(+x.sum.efectivo+ +x.sum.tarjeta+ +x.sum.transferencia+ +x.sum.otro)/100)}${x.note?" · 📝":""}${x.fixed?" · conteo corregido":""}</small></div>${diffTag(x)}</button>`).join("")}`:"");
+}
+const diffTag=x=>{const d=diffOf(x);return `<b style="color:${d<0?"var(--red)":d?"#8a5a00":"#1c7a37"}">${diffTxt(d)}</b>`};
+const cashIn=(id,l,ph="$0",v="")=>`<label class="fld">${l}<input id="${id}" inputmode="decimal" autocomplete="off" placeholder="${ph}" value="${v}"></label>`;
+const cashModal=(t,body,btn,fn)=>modal(`<div class="modal"><div class="mh"><h3>${t}</h3><button class="x" onclick="closeModal()">✕</button></div><div class="mb">${body}</div><div class="mf"><button class="btn pri big" style="flex:1" id="cfGo" onclick="${fn}">${btn}</button></div></div>`);
+/* evita doble toque y muestra el error sin cerrar el formulario */
+async function cashRpc(fn,args){
+  const g=$("cfGo");if(g)g.disabled=true;
+  const r=await act(fn,args);if(g)g.disabled=false;return r;
+}
+function cashOpenForm(){cashModal("Abrir caja",`<p style="margin:0;color:var(--mut)">Cuenta el dinero que hay en la caja para dar cambio.</p>${cashIn("cfA","Fondo inicial")}`,"Abrir caja","cashOpenGo()")}
+async function cashOpenGo(){
+  const a=num($("cfA").value);if(isNaN(a))return toast("Escribe el fondo. Si no hay dinero, escribe 0.","#e5322d");
+  if(srv()){if(!await cashRpc("open_cash",{p_branch:L.branch,p_opening:a}))return}
+  else{const c=S.cash[L.branch];if(c.open)return toast(ERR.caja_ya_abierta,"#e5322d");c.open={id:uid(),openedAt:now(),opening:a,moves:[],pays:[],tips:0,n:0};save()}
+  closeModal();toast("✓ Caja abierta","#2fa84f");
+}
+const CONCEPT={entrada:["Cambio","Otro"],salida:["Retiro de efectivo","Compra o gasto","Pago de propinas","Otro"]};
+function cashMoveForm(kind){const o=cashB().open;if(!o)return;Object.assign(CF,{kind,cash:o.id,id:srv()?uuid():uid(),amt:"",c:null,note:""});cashMoveDraw()}
+function cashMoveDraw(){
+  cashModal(CF.kind==="entrada"?"Entrada de efectivo":"Salida de efectivo",`<p style="margin:0;color:var(--mut)">${CF.kind==="entrada"?"Dinero que entra a la caja y no es una venta.":"Dinero que sale de la caja. Pide PIN del gerente."}</p>
+  <label class="fld">Cantidad<input id="cfA" inputmode="decimal" autocomplete="off" placeholder="$0" value="${esc(CF.amt)}" oninput="CF.amt=this.value"></label>
+  <div class="opt-h">Concepto</div><div class="choices">${CONCEPT[CF.kind].map(k=>`<button class="choice ${CF.c===k?"on":""}" onclick="CF.c='${k}';cashMoveDraw()">${k}</button>`).join("")}</div>
+  <label class="fld">Detalle${CF.c==="Otro"?"":" (opcional)"}<input id="cfN" maxlength="90" autocomplete="off" placeholder="Ej. hielo y servilletas" value="${esc(CF.note)}" oninput="CF.note=this.value"></label>`,CF.kind==="entrada"?"Registrar entrada":"🔒 Pedir PIN del gerente","cashMoveGo()");
+}
+async function cashMoveGo(){
+  const a=num(CF.amt),n=CF.note.trim();
+  if(!(a>0))return toast(ERR.monto_invalido,"#e5322d");
+  if(!CF.c)return toast("Elige el concepto.","#e5322d");
+  if(CF.c==="Otro"&&!n)return toast("Explica el concepto.","#e5322d");
+  const concept=CF.c==="Otro"?n:CF.c+(n?": "+n:""),args={p_id:CF.id,p_cash:CF.cash,p_kind:CF.kind,p_amount:a,p_concept:concept};
+  CF.done=()=>{if(!srv()){const o=cashB().open;if(!o||o.id!==CF.cash)return;o.moves.push({kind:CF.kind,amount:a,concept,time:now()});save()}else srvRefresh();toast("✓ Movimiento registrado","#2fa84f")};
+  if(CF.kind==="salida")return askPin(()=>CF.done(),"PIN del gerente para sacar efectivo",srv()?async v=>{
+    try{const r=await rpc("move_cash",{...args,p_pin:v});return r&&r.ok?true:(ERR[r&&r.error]||ERR.pin)}catch(e){return errText(e)}}:STAFF_PIN);
+  if(srv()&&!await cashRpc("move_cash",args))return;
+  closeModal();CF.done();
+}
+const BILLS=[1000,500,200,100,50,20,10,5,2,1,.5];
+function cashCloseForm(){
+  const o=cashB().open;if(!o)return;CF.cash=o.id;
+  const open=tablesArr().filter(x=>x.t.status==="ocupada"||x.t.status==="cuenta").length+extActive().filter(x=>!x.paidAt).length;
+  cashModal("Corte de caja",`${open?`<p class="warn">Hay ${open} cuenta(s) sin cobrar. Lo que cobres después del corte será del siguiente turno.</p>`:""}
+  <p style="margin:0;color:var(--mut)">Cuenta todo el efectivo de la caja, incluido el fondo. No cuentes vouchers ni transferencias.</p>
+  ${cashIn("cfA","Efectivo contado")}
+  <details style="margin-top:12px"><summary style="font-weight:700;padding:8px 0">🧮 Contar por billetes y monedas</summary><div class="bills">${BILLS.map(b=>`<label>${b<1?"50¢":"$"+b}<input data-b="${b}" inputmode="numeric" placeholder="0" oninput="cashBills()"></label>`).join("")}</div></details>
+  <label class="fld">Comentario (opcional)<input id="cfN" maxlength="300" autocomplete="off"></label>`,"Cerrar caja","cashCloseAsk()");
+}
+function cashBills(){let t=0;document.querySelectorAll(".bills input").forEach(i=>{t+=cents(+i.dataset.b)*(parseInt(i.value,10)||0)});$("cfA").value=t/100}
+function cashCloseAsk(){
+  const a=num($("cfA").value);if(isNaN(a))return toast("Escribe cuánto efectivo contaste.","#e5322d");
+  CF.a=a;CF.n=$("cfN").value.trim();ask(`¿Cerrar la caja con ${fmt(a)} contados? Después ya no podrás cambiar el conteo.`,()=>cashCloseGo());
+}
+async function cashCloseGo(){
+  if(srv()){if(!await act("close_cash",{p_cash:CF.cash,p_counted:CF.a,p_note:CF.n}))return}
+  else{const c=S.cash[L.branch],o=c.open;if(!o||o.id!==CF.cash)return;
+    c.closed.unshift({id:o.id,openedAt:o.openedAt,closedAt:now(),opening:o.opening,counted:CF.a,sum:cashSum(o),note:CF.n,fixed:false,moves:o.moves});c.closed=c.closed.slice(0,10);c.open=null;save()}
+  cashDetail(CF.cash);
+}
+function cashDetail(id,b){
+  const x=cashB(b).closed.find(c=>c.id===id);if(!x)return;const d=diffOf(x),panel=L.role==="staff";
+  modal(`<div class="modal"><div class="mh"><h3>Corte ${stamp(x.closedAt)}</h3><button class="x" onclick="closeModal()">✕</button></div>
+  <div class="mb"><div class="cash-res ${d<0?"bad":d?"more":""}">${diffTxt(d)}<small>Contado ${fmt(x.counted)}${x.fixed?" (corregido por gerente)":""}</small></div>
+  ${x.note?`<p style="margin:0 0 6px">📝 ${esc(x.note)}</p>`:""}${+x.sum.otro?`<p class="warn">Hay cobros mixtos sin desglosar: la diferencia puede venir de ahí.</p>`:""}
+  <p style="margin:0;color:var(--mut)">Turno: ${stamp(x.openedAt)} a ${stamp(x.closedAt)}</p>${sumRows(x,x.sum)}${otherRows(x.sum)}${x.moves.length?`<div class="opt-h">Entradas y salidas</div>${moveRows(x.moves)}`:""}</div>
+  ${panel?`<div class="mf"><button class="btn" style="flex:1" onclick="cashFixForm('${id}')">📝 ${x.note?"Cambiar comentario":"Explicar"}</button>${canRole("gerente")?`<button class="btn" style="flex:1" onclick="cashFixForm('${id}',1)">Corregir conteo</button>`:""}</div>`:""}</div>`);
+}
+function cashFixForm(id,cnt){
+  const x=cashB().closed.find(c=>c.id===id);if(!x)return;Object.assign(CF,{fix:id,cnt:!!cnt});
+  cashModal(cnt?"Corregir conteo":"Comentario del corte",`${cnt?cashIn("cfA","Efectivo contado","$0",x.counted):""}<label class="fld">${cnt?"¿Por qué se corrige?":"Comentario"}<input id="cfN" maxlength="300" autocomplete="off" value="${esc(x.note)}"></label>`,"Guardar","cashFixGo()");
+}
+async function cashFixGo(){
+  const n=$("cfN").value.trim(),a=CF.cnt?num($("cfA").value):null;
+  if(CF.cnt&&isNaN(a))return toast(ERR.monto_invalido,"#e5322d");
+  if(!n)return toast("Escribe el comentario.","#e5322d");
+  if(srv()){if(!await cashRpc("fix_cash",{p_cash:CF.fix,p_note:n,...(CF.cnt?{p_counted:a}:{})}))return}
+  else{const x=cashB().closed.find(c=>c.id===CF.fix);x.note=n;if(CF.cnt&&a!==x.counted){x.counted=a;x.fixed=true}save()}
+  toast("✓ Guardado","#2fa84f");cashDetail(CF.fix);
+}
+/* resumen de caja para el dueño */
+function cashOwner(b){
+  const c=cashB(b),o=c.open,l=c.closed[0],t=o&&cashSum(o),loose=cashLoose(c);
+  return `<div style="grid-column:1/-1"><small>Caja</small><b>${o?`🟢 Abierta desde ${stamp(o.openedAt)}`:"Cerrada"}</b>${t?`<small>Debe haber ${fmt(+t.expected)} en efectivo</small>`:""}${loose?`<small style="color:var(--red)">${fmt(loose)} cobrados hoy con la caja cerrada</small>`:""}
+    ${l?`<div style="margin-top:8px">${c.closed.slice(0,3).map(x=>`<button class="kv" style="width:100%;text-align:left;font-size:14px" onclick="cashDetail('${x.id}',${b})"><span>Corte ${stamp(x.closedAt)} ›</span>${diffTag(x)}</button>`).join("")}</div>`:""}</div>`;
 }
 
 /* sonido de alerta cuando llega algo nuevo al panel */
