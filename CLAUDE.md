@@ -92,6 +92,7 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - Personal captura pedidos: en Mesas → mesa → "✍️ Tomar pedido" (cliente que no usa la tablet), y en la pestaña "📞 Teléfono" (llamadas y mensajes: nombre, teléfono, para recoger o a domicilio, nota; folio del día). Captura: mesero o más. Cobrar (con forma de pago y propina) y cancelar: cajero o más. Si cocina ya empezó, cancelar pide motivo y PIN del gerente, y se registra como merma del día (Resumen y dueño); un pedido pagado no se cancela.
 - Corte de caja (pestaña "💵 Caja", cajero o más): abrir con fondo, entradas, salidas (PIN del gerente), corte con conteo a ciegas (el cajero ve lo esperado hasta cerrar; el gerente siempre), faltante o sobrante, comentario, y corrección del conteo por gerente. Cobrar con la caja cerrada se permite pero avisa. El dueño ve la caja y los últimos cortes de cada sucursal.
 - Vista del dueño: recaudado del día por sucursal, mesas abiertas, propinas y ticket promedio (solo dentro del mismo dispositivo).
+- Firma "**Salinas** Systems Works" (blanca, discreta) en la portada de la tablet de mesa, abajo a la derecha.
 - Diálogos propios (no los del navegador) y funcionamiento aunque el navegador bloquee el almacenamiento.
 - Servidor (integrado a `main`): Supabase instalado; cada dispositivo elige Demo o Restaurante (servidor); la app funciona en modo servidor con PIN por rol, vinculación de tablets y tiempo real entre dispositivos, probado con tres dispositivos simulados.
 

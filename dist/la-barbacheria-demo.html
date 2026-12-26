@@ -107,6 +107,8 @@ input,textarea{font:inherit;-webkit-user-select:text;user-select:text}
 #welcome::before{content:"";position:absolute;inset:0;z-index:1;background:linear-gradient(180deg,rgba(0,0,0,.5),rgba(0,0,0,.1) 35%,rgba(0,0,0,.88))}
 .w-top,.w-mid,#welcome .dots{position:relative;z-index:2}
 .w-top{display:flex;justify-content:space-between;align-items:center}
+.firma{position:absolute;right:24px;bottom:20px;z-index:2;color:#fff;font-size:15px;font-weight:400;letter-spacing:.02em;opacity:.85;pointer-events:none;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+.firma b{font-weight:800}
 .w-top .logo{background:#fff;border-radius:14px;padding:8px 14px}
 .w-top .logo img{height:38px}
 .mesa-tag{white-space:nowrap;background:#fff;color:var(--txt);font-weight:700;border-radius:99px;padding:9px 16px;font-size:14px}
@@ -323,6 +325,7 @@ textarea:focus{border-color:var(--red)}
     <button class="btn pri big cta">Ver menú y ordenar →</button>
   </div>
   <div class="dots" id="wDots"></div>
+  <div class="firma"><b>Salinas</b> Systems Works</div>
 </section>
 
 <!-- ============ MESA: MENÚ ============ -->
