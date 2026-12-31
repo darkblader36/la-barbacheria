@@ -116,6 +116,12 @@ input,textarea{font:inherit;-webkit-user-select:text;user-select:text}
 .w-mid h1{font-size:clamp(34px,6vw,66px);line-height:1.03;margin:0 0 10px;max-width:780px;letter-spacing:-.02em}
 .w-mid p{font-size:clamp(16px,2.4vw,22px);opacity:.92;max-width:620px;margin:0 0 24px}
 .cta{animation:pop 1.8s infinite}
+.w-btns{display:flex;flex-wrap:wrap;gap:14px}
+.how{background:rgba(0,0,0,.45);color:#fff;border:2px solid rgba(255,255,255,.85)}
+.modal.how-m{max-width:min(1000px,calc((92vh - 160px)*16/9))}
+.how-v{position:relative;aspect-ratio:16/9;background:#1a0b0a;color:#fff}
+.how-v video{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.how-v p{position:absolute;inset:0;margin:0;padding:20px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:18px}
 @keyframes pop{50%{transform:scale(1.04)}}
 .dots{display:flex;gap:8px;margin:20px 0 4px}
 .dots i{width:9px;height:9px;border-radius:9px;background:#ffffff66;transition:.3s}.dots i.on{background:#fff;width:24px}
@@ -322,7 +328,8 @@ textarea:focus{border-color:var(--red)}
   <div class="w-top"><div class="logo" id="wLogo"><img src="logo.jpg" alt="La Barbacheria" draggable="false"></div><div class="mesa-tag" id="wTag"></div></div>
   <div class="w-mid">
     <h1 id="wTitle"></h1><p id="wText"></p>
-    <button class="btn pri big cta">Ver menú y ordenar →</button>
+    <div class="w-btns"><button class="btn pri big cta">Ver menú y ordenar →</button>
+    <button class="btn big how" id="howBtn" onclick="event.stopPropagation();openHow()">▶ ¿Cómo funciona?</button></div>
   </div>
   <div class="dots" id="wDots"></div>
   <div class="firma"><b>Salinas</b> Systems Works</div>
@@ -776,6 +783,16 @@ function renderWelcome(){
   $("wTitle").textContent=s.t;$("wText").textContent=s.p;
   $("wDots").innerHTML=SLIDES.map((_,k)=>`<i class="${k===i?"on":""}"></i>`).join("");
   if(!slideTm)slideTm=setInterval(()=>{if(!$("welcome").classList.contains("hide")){slideI++;renderWelcome()}},5500);
+}
+/* video tutorial: sin controles del navegador (kiosco); al terminar regresa solo a la bienvenida */
+const HOW_URL=(/^https?:$/.test(location.protocol)&&!window.IMG?"":"https://darkblader36.github.io/la-barbacheria/")+"video/tutorial-clientes.mp4";
+function openHow(){
+  modal(`<div class="modal how-m"><div class="mh"><h3>¿Cómo funciona?</h3><button class="x" onclick="closeModal()">✕</button></div>
+  <div class="how-v"><p id="howMsg">Cargando video…</p><video id="howVid" src="${HOW_URL}" playsinline disablepictureinpicture disableremoteplayback></video></div>
+  <div class="mf"><button class="btn pri big" style="flex:1" onclick="closeModal();if(T().status==='libre')openSession()">Ver menú y ordenar →</button></div></div>`);
+  const v=$("howVid"),fail=()=>{if(!v.isConnected)return;v.style.display="none";$("howMsg").textContent="No se pudo cargar el video. Pide ayuda a tu mesero, con gusto te explica."};
+  v.onplaying=()=>{$("howMsg").textContent=""};v.onerror=fail;v.onended=()=>{if(v.isConnected)closeModal()};
+  const p=v.play();if(p&&p.catch)p.catch(fail);
 }
 function openSession(){const t=T();t.status="ocupada";t.openedAt=now();L.cart=[];L.cat="promos";saveL();save();if(srv())act("open_table")}
 
