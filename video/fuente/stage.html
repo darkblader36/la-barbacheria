@@ -1,0 +1,68 @@
+<!doctype html><meta charset="utf-8"><style>
+@font-face{font-family:I;src:local("Inter Bold"),local("Inter-Bold");font-weight:700}
+*{box-sizing:border-box}body{margin:0;width:1920px;height:1080px;overflow:hidden;font-family:Inter,sans-serif;color:#fff;background:radial-gradient(1200px 800px at 75% 35%,#4a1512,#1a0b0a 70%)}
+#tab{position:absolute;left:512px;top:36px;width:1366px;height:868px;border-radius:44px;background:#0b0b0d;box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 0 2px #3a3a40;padding:22px}
+#scr{width:1322px;height:824px;border-radius:24px;overflow:hidden;position:relative;background:#111}
+iframe{border:0;width:1102px;height:687px;transform:scale(1.2);transform-origin:0 0;pointer-events:none}
+#left{position:absolute;left:56px;top:56px;width:410px}
+#logo{background:#fff;border-radius:18px;padding:12px 18px;display:inline-block}#logo img{height:52px;display:block}
+#h{font-weight:800;font-size:46px;line-height:1.12;margin-top:34px;letter-spacing:-.02em}
+.st{display:flex;align-items:center;gap:18px;height:66px;font-size:27px;font-weight:600;color:rgba(255,255,255,.62)}
+.st i{font-style:normal;flex:none;width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px;background:rgba(255,255,255,.14);color:#fff}
+.st.on{color:#fff;font-weight:800;font-size:30px}.st.on i{background:#e5322d;color:#fff}.st.ok i{background:#2a8a45}
+#steps{margin-top:34px}
+#cap{position:absolute;left:0;right:0;top:940px;text-align:center;font-size:52px;font-weight:700;line-height:1.2}
+#p{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;background:rgba(255,255,255,.55);border:5px solid #e5322d;box-shadow:0 4px 18px rgba(0,0,0,.5);z-index:5}
+#r{position:absolute;border-radius:50%;border:6px solid #e5322d;z-index:4}
+#end{position:absolute;inset:0;background:radial-gradient(1100px 800px at 50% 45%,#5a1a16,#1a0b0a 75%);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9;opacity:0}
+#end div{background:#fff;border-radius:34px;padding:34px 54px}#end img{height:130px;display:block}#end b{font-size:84px;font-weight:800;margin-top:44px;letter-spacing:-.02em}
+#cap{z-index:10}
+</style><div id="left"><div id="logo"><img src="/logo.jpg"></div><div id="h">Pide desde tu mesa</div><div id="steps"></div></div>
+<div id="tab"><div id="scr"><iframe id="f" src="/index.html"></iframe><div id="r"></div><div id="p"></div></div></div><div id="cap"></div>
+<div id="end"><div><img src="/logo.jpg"></div><b>¡Buen provecho!</b></div>
+<script>
+let A,CAPS,STEPS,DUR,ENDT;const $=i=>document.getElementById(i),W=()=>$("f").contentWindow,D=()=>$("f").contentDocument;
+const ease=x=>x<0?0:x>1?1:x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+function init(c){({CAPS,STEPS,DUR,ENDT}=c);$("steps").innerHTML=STEPS.map((s,i)=>`<div class="st"><i>${i+1}</i>${s[1]}</div>`).join("")}
+const seen=new WeakMap();let pos={x:1150,y:600},prev=null,scr=[];
+const find=(sel,txt)=>[...D().querySelectorAll(sel)].filter(e=>(!txt||e.textContent.includes(txt))&&e.getClientRects().length).pop();
+const tap=(t,sel,txt,o={})=>({t,sel,txt,...o});const run=(t,f)=>({t,f});
+function scrollTo_(el,to,t,d){scr.push({el,from:el.scrollTop,to:Math.max(0,Math.min(to,el.scrollHeight-el.clientHeight)),t,d})}
+function build(T){A=[
+ tap(T(5.6),".cta"),
+ tap(T(8.15),"#cats .cat","Boneless",{f:t=>{const b=D().getElementById("menuBody"),el=b.querySelector('.sec[data-c="boneless"]');scrollTo_(b,el.offsetTop-8,t+.05,.7)},noclick:1}),
+ tap(T(10.25),'.sec[data-c="boneless"] .card',"Boneless 500 g"),
+ tap(T(12.55),".modal .choice","Mango Habanero",{still:1}),tap(T(13.4),".modal .choice","Ranch",{still:1}),
+ run(T(13.7),t=>{const b=D().querySelector(".modal .mb");scrollTo_(b,9999,t,.7)}),
+ tap(T(15.1),"#itNote"),
+ ...[..."Salsa aparte"].map((c,i)=>run(T(15.35)+i*.1,()=>{const n=D().getElementById("itNote");n.value+=c;n.dispatchEvent(new (W().Event)("input",{bubbles:true}))})),
+ tap(T(17.85),"#addBtn"),
+ run(T(19.0),()=>W().eval(`["d1","s1"].forEach(id=>{const m=MENU.find(x=>x.id===id);L.cart.push({key:uid(),pid:id,name:m.name,price:m.price,extra:0,qty:1,opts:[],note:"",cat:m.cat})});saveL();renderMenu()`)),
+ tap(T(21.5),"#cartBar"),tap(T(23.6),".modal .btn","Enviar a cocina"),
+ tap(T(25.75),"#menu .topbar .btn","Mi cuenta"),
+ run(T(27.0),()=>{W().eval(`T().orders[0].status="preparando";save();refreshLive()`);still()}),
+ tap(T(28.6),".modal .mf .btn","Seguir pidiendo"),
+ tap(T(32.55),"#menu .topbar .btn","Mesero"),tap(T(34.05),".modal .choice","Más salsa"),
+ run(T(35.05),()=>W().eval(`T().orders[0].status="entregado";save()`)),
+ tap(T(37.5),"#menu .topbar .btn","Mi cuenta"),tap(T(38.95),".tips .choice","15%",{still:1}),
+ tap(T(40.2),".modal .btn","Pedir la cuenta"),tap(T(42.0),".modal .choice","Tarjeta")];
+ A.filter(a=>a.sel).forEach((a,i,l)=>{const p=l[i-1];a.m0=Math.max(p?p.t+.22:0,a.t-.75)})}
+function still(){D().getAnimations().forEach(a=>{seen.set(a,-99)})}
+function step(t){
+  for(const a of A){if(a.done||t<a.t)continue;a.done=1;
+    if(a.f)a.f(t);
+    if(a.sel&&!a.noclick){const e=find(a.sel,a.txt);if(!e)throw new Error("no encontré "+a.sel+" "+(a.txt||""));e.id==="itNote"?0:e.click();if(a.still)still()}
+    if(a.sel){prev=a;pos=a.p}}
+  for(const s of scr)if(t>=s.t){s.el.scrollTop=s.from+(s.to-s.from)*ease((t-s.t)/s.d)}scr=scr.filter(s=>t<s.t+s.d+.1);
+  const n=A.find(a=>a.sel&&!a.done);let x=pos.x,y=pos.y,v=1;
+  if(n&&t>=n.m0){const e=find(n.sel,n.txt);if(e){const r=e.getBoundingClientRect(),q={x:(r.left+r.width*(n.sel==="#itNote"?.35:.5))*1.2,y:(r.top+Math.min(r.height*.6,r.height/2+8))*1.2};if(n.sel.startsWith("#cartBar"))q.x=r.left*1.2+300;n.p=q;const k=ease((t-n.m0)/(n.t-.12-n.m0));x+=(q.x-x)*k;y+=(q.y-y)*k}}
+  const press=n&&n.t-t<.12?.82:prev&&t-prev.t<.12?.82+.18*(t-prev.t)/.12:1;
+  const idle=(prev&&t-prev.t>1.0&&!(n&&t>=n.m0))?Math.max(0,1-(t-prev.t-1)/.25):(n&&t<n.m0+.2&&(!prev||n.m0-prev.t>1.2))?Math.max(0,(t-n.m0)/.2):1;
+  $("p").style.cssText=`left:${x}px;top:${y}px;transform:scale(${press});opacity:${idle}`;
+  const rt=prev?(t-prev.t)/.5:9;$("r").style.cssText=rt<1?`left:${pos.x-32-60*rt}px;top:${pos.y-32-60*rt}px;width:${64+120*rt}px;height:${64+120*rt}px;opacity:${1-rt}`:"opacity:0";
+  const c=CAPS.find(c=>t>=c[0]&&t<c[1]);$("cap").textContent=c&&!(t>=ENDT+1.6&&c[2].includes("provecho"))?c[2]:"";
+  const s=STEPS.filter(s=>t>=s[0]).length-1;[...$("steps").children].forEach((e,i)=>{e.className="st"+(i===s?" on":i<s?" ok":"");e.firstChild.textContent=i<s?"✓":i+1});
+  const e=ease((t-ENDT)/.5);$("end").style.opacity=e;
+  D().getAnimations().forEach(a=>{if(!seen.has(a))seen.set(a,t);a.pause();const d=a.effect.getComputedTiming().endTime,u=(t-seen.get(a))*1000;try{if(isFinite(d)&&u>=d)a.finish();else a.currentTime=u}catch(_){}});
+}
+</script>

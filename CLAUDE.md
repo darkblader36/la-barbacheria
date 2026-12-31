@@ -28,6 +28,7 @@ index.html                 app completa: tablet de mesa, panel del restaurante y
 logo.jpg                   logo oficial
 img/                       fotos de demostración (Unsplash) y img/CREDITS.md con sus créditos
 dist/                      versión de un solo archivo para el celular (generada)
+video/                     tutorial para clientes (mp4 y srt); video/fuente/ para rehacerlo
 tools/build_single.py      genera dist/
 tools/gen_menu_seed.py     genera supabase/seed_menu.sql desde MENU de index.html
 tools/test_server.sh       prueba el esquema en un Postgres local (165 pruebas; LB_BASE=<commit> prueba las migraciones; LB_UI=1 prueba las pantallas; LB_PORT=<puerto> permite correr varias a la vez)
@@ -93,6 +94,7 @@ El menú (`MENU`), las categorías (`CATS`) y las promociones (`SLIDES`) están 
 - Corte de caja (pestaña "💵 Caja", cajero o más): abrir con fondo, entradas, salidas (PIN del gerente), corte con conteo a ciegas (el cajero ve lo esperado hasta cerrar; el gerente siempre), faltante o sobrante, comentario, y corrección del conteo por gerente. Cobrar con la caja cerrada se permite pero avisa. El dueño ve la caja y los últimos cortes de cada sucursal.
 - Vista del dueño: recaudado del día por sucursal, mesas abiertas, propinas y ticket promedio (solo dentro del mismo dispositivo).
 - Firma "**Salinas** Systems Works" (blanca, discreta) en la portada de la tablet de mesa, abajo a la derecha.
+- Video tutorial para clientes de mesa (`video/tutorial-clientes.mp4`: 55 s, 1920×1080, voz de ElevenLabs "Diana", subtítulos incrustados). Si cambian las pantallas de la tablet, rehacerlo con `video/fuente/`.
 - Diálogos propios (no los del navegador) y funcionamiento aunque el navegador bloquee el almacenamiento.
 - Servidor (integrado a `main`): Supabase instalado; cada dispositivo elige Demo o Restaurante (servidor); la app funciona en modo servidor con PIN por rol, vinculación de tablets y tiempo real entre dispositivos, probado con tres dispositivos simulados.
 

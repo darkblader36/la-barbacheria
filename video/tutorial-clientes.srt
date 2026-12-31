@@ -1,0 +1,91 @@
+1
+00:00:00,889 --> 00:00:02,810
+¡Bienvenidos a La Barbacheria!
+
+2
+00:00:02,810 --> 00:00:05,370
+Pedir desde tu mesa es muy fácil.
+
+3
+00:00:05,370 --> 00:00:07,150
+Toca la pantalla para empezar.
+
+4
+00:00:08,649 --> 00:00:10,009
+Elige una categoría,
+
+5
+00:00:10,009 --> 00:00:12,250
+y toca el platillo que se te antoje.
+
+6
+00:00:13,619 --> 00:00:15,589
+Escoge tu salsa y tu dip.
+
+7
+00:00:15,589 --> 00:00:16,990
+Si quieres algo especial,
+
+8
+00:00:16,990 --> 00:00:18,470
+escríbelo en las notas.
+
+9
+00:00:18,470 --> 00:00:20,349
+Luego toca “Agregar”.
+
+10
+00:00:21,729 --> 00:00:22,909
+¿Ya tienes todo?
+
+11
+00:00:22,909 --> 00:00:24,630
+Toca “Ver mi pedido”,
+
+12
+00:00:24,630 --> 00:00:26,849
+revísalo, y envíalo a cocina.
+
+13
+00:00:28,549 --> 00:00:30,990
+En “Mi cuenta” ves cómo va tu pedido.
+
+14
+00:00:30,990 --> 00:00:33,150
+Y puedes seguir pidiendo cuando quieras.
+
+15
+00:00:34,350 --> 00:00:35,750
+¿Necesitas ayuda?
+
+16
+00:00:35,750 --> 00:00:38,550
+Toca “Mesero”, y elige lo que te hace falta.
+
+17
+00:00:40,030 --> 00:00:41,410
+Cuando te entreguen todo,
+
+18
+00:00:41,410 --> 00:00:43,970
+abre “Mi cuenta” y elige tu propina.
+
+19
+00:00:43,970 --> 00:00:45,250
+Toca “Pedir la cuenta”,
+
+20
+00:00:45,250 --> 00:00:47,050
+y dinos cómo vas a pagar.
+
+21
+00:00:47,050 --> 00:00:49,050
+Tu mesero llega a cobrarte.
+
+22
+00:00:50,150 --> 00:00:52,250
+¡Listo! Así de fácil.
+
+23
+00:00:52,250 --> 00:00:53,650
+¡Buen provecho!
