@@ -116,8 +116,6 @@ input,textarea{font:inherit;-webkit-user-select:text;user-select:text}
 .w-mid h1{font-size:clamp(34px,6vw,66px);line-height:1.03;margin:0 0 10px;max-width:780px;letter-spacing:-.02em}
 .w-mid p{font-size:clamp(16px,2.4vw,22px);opacity:.92;max-width:620px;margin:0 0 24px}
 .cta{animation:pop 1.8s infinite}
-.w-btns{display:flex;flex-wrap:wrap;gap:14px}
-.how{background:rgba(0,0,0,.45);color:#fff;border:2px solid rgba(255,255,255,.85)}
 .modal.how-m{max-width:min(1000px,calc((92vh - 160px)*16/9))}
 .how-v{position:relative;aspect-ratio:16/9;background:#1a0b0a;color:#fff}
 .how-v video{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
@@ -134,6 +132,9 @@ input,textarea{font:inherit;-webkit-user-select:text;user-select:text}
 @media (max-width:600px){.topbar{gap:8px}.topbar .logo img{height:22px}.topbar small,.lbl,.mesa-tag .br{display:none}.topbar .btn{padding:10px 13px;font-size:18px}.w-top .logo img{height:26px}.w-top .logo{padding:6px 10px}.mesa-tag{font-size:13px;padding:7px 13px}.card .pic{width:100px;height:100px}}
 .topbar small{color:var(--mut)}
 .topbar .btn{padding:9px 14px;font-size:14px;box-shadow:none;background:var(--panel2);border-color:transparent}
+#menu .topbar .btn{white-space:nowrap}
+@media (max-width:760px){#howBtn .lbl{display:none}}
+@media (max-width:600px){#menu .topbar{gap:6px;padding:10px 12px}#menu .topbar .btn{padding:10px 9px;font-size:18px}#menu .topbar .logo img{height:18px}#menu .topbar .t{font-size:16px}}
 .search{margin:0 14px 10px;background:var(--panel2);border-radius:14px;display:flex;align-items:center;gap:10px;padding:0 14px}
 .search input{flex:1;border:0;background:none;outline:none;height:44px;font-size:16px;color:var(--txt)}
 .cats{display:flex;gap:8px;overflow-x:auto;padding:0 14px 12px;scrollbar-width:none}
@@ -328,8 +329,7 @@ textarea:focus{border-color:var(--red)}
   <div class="w-top"><div class="logo" id="wLogo"><img src="logo.jpg" alt="La Barbacheria" draggable="false"></div><div class="mesa-tag" id="wTag"></div></div>
   <div class="w-mid">
     <h1 id="wTitle"></h1><p id="wText"></p>
-    <div class="w-btns"><button class="btn pri big cta">Ver menú y ordenar →</button>
-    <button class="btn big how" id="howBtn" onclick="event.stopPropagation();openHow()">▶ ¿Cómo funciona?</button></div>
+    <button class="btn pri big cta">Ver menú y ordenar →</button>
   </div>
   <div class="dots" id="wDots"></div>
   <div class="firma"><b>Salinas</b> Systems Works</div>
@@ -341,6 +341,7 @@ textarea:focus{border-color:var(--red)}
     <div class="topbar">
       <div class="logo" id="mLogo"><img src="logo.jpg" alt="La Barbacheria" draggable="false"></div>
       <div class="grow"><div class="t" id="mTitle"></div><small id="mSub"></small></div>
+      <button class="btn" id="howBtn" onclick="openHow()" aria-label="¿Cómo funciona?">❓<span class="lbl"> ¿Cómo funciona?</span></button>
       <button class="btn" onclick="callWaiter()">🙋<span class="lbl"> Mesero</span></button>
       <button class="btn" onclick="openAccount()">🧾<span class="lbl"> Mi cuenta</span></button>
     </div>
@@ -784,12 +785,12 @@ function renderWelcome(){
   $("wDots").innerHTML=SLIDES.map((_,k)=>`<i class="${k===i?"on":""}"></i>`).join("");
   if(!slideTm)slideTm=setInterval(()=>{if(!$("welcome").classList.contains("hide")){slideI++;renderWelcome()}},5500);
 }
-/* video tutorial: sin controles del navegador (kiosco); al terminar regresa solo a la bienvenida */
+/* video tutorial: sin controles del navegador (kiosco); al terminar regresa solo al menú */
 const HOW_URL=(/^https?:$/.test(location.protocol)&&!window.IMG?"":"https://darkblader36.github.io/la-barbacheria/")+"video/tutorial-clientes.mp4";
 function openHow(){
   modal(`<div class="modal how-m"><div class="mh"><h3>¿Cómo funciona?</h3><button class="x" onclick="closeModal()">✕</button></div>
   <div class="how-v"><p id="howMsg">Cargando video…</p><video id="howVid" src="${HOW_URL}" playsinline disablepictureinpicture disableremoteplayback></video></div>
-  <div class="mf"><button class="btn pri big" style="flex:1" onclick="closeModal();if(T().status==='libre')openSession()">Ver menú y ordenar →</button></div></div>`);
+  <div class="mf"><button class="btn pri big" style="flex:1" onclick="closeModal()">Entendido, volver al menú</button></div></div>`);
   const v=$("howVid"),fail=()=>{if(!v.isConnected)return;v.style.display="none";$("howMsg").textContent="No se pudo cargar el video. Pide ayuda a tu mesero, con gusto te explica."};
   v.onplaying=()=>{$("howMsg").textContent=""};v.onerror=fail;v.onended=()=>{if(v.isConnected)closeModal()};
   const p=v.play();if(p&&p.catch)p.catch(fail);
